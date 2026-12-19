@@ -1,0 +1,379 @@
+import { useState, type KeyboardEvent } from 'react';
+import { Accessibility, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
+import type { SeatNode, ShowSeatMapData } from '../../data/types';
+import { formatINR } from '../../lib/format';
+
+interface SeatMapCanvasProps {
+  seatMap: ShowSeatMapData;
+  selectedSeatIds: string[];
+  onToggleSeat: (seat: SeatNode) => void;
+}
+
+const MIN_ZOOM = 0.85;
+const MAX_ZOOM = 1.75;
+const ZOOM_STEP = 0.2;
+
+export function SeatMapCanvas({
+  seatMap,
+  selectedSeatIds,
+  onToggleSeat,
+}: SeatMapCanvasProps) {
+  const [zoom, setZoom] = useState(1);
+  const [inspectedSeat, setInspectedSeat] = useState<SeatNode | null>(null);
+
+  const handleZoomIn = () => setZoom((z) => Math.min(MAX_ZOOM, Number((z + ZOOM_STEP).toFixed(2))));
+  const handleZoomOut = () => setZoom((z) => Math.max(MIN_ZOOM, Number((z - ZOOM_STEP).toFixed(2))));
+  const handleReset = () => setZoom(1);
+
+  const handleSeatKeyDown = (e: KeyboardEvent<SVGGElement>, seat: SeatNode) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      if (seat.status === 'AVAILABLE') {
+        onToggleSeat(seat);
+      }
+    }
+  };
+
+  // Group unique row labels with their Y positions for architectural row markers
+  const rowMarkers = Array.from(
+    seatMap.seats.reduce((map, seat) => {
+      if (!map.has(seat.rowLabel)) {
+        map.set(seat.rowLabel, seat.y);
+      }
+      return map;
+    }, new Map<string, number>()),
+  );
+
+  return (
+    <div className="border border-[var(--sc-border-hairline)] bg-[var(--sc-bg-paper)] flex flex-col">
+      {/* Canvas Toolbar: Inspector + Zoom Controls */}
+      <div className="px-4 py-3 border-b border-[var(--sc-border-hairline)] flex flex-wrap items-center justify-between gap-3 bg-[var(--sc-bg-canvas)]/60">
+        <div className="text-xs min-h-[20px] flex items-center gap-2" aria-live="polite">
+          {inspectedSeat ? (
+            <>
+              <span className="font-mono font-semibold text-[var(--sc-ink-primary)]">
+                {inspectedSeat.sectionName} • Row {inspectedSeat.rowLabel} • Seat{' '}
+                {inspectedSeat.seatNumber}
+              </span>
+              <span className="text-[var(--sc-ink-muted)]">|</span>
+              <span className="font-mono tabular-nums text-[var(--sc-ink-primary)]">
+                {formatINR(inspectedSeat.priceMinor)}
+              </span>
+              <span className="text-[var(--sc-ink-muted)]">|</span>
+              <span className="uppercase tracking-wider font-mono text-[10px] text-[var(--sc-ink-secondary)]">
+                {selectedSeatIds.includes(inspectedSeat.id)
+                  ? 'Selected by you'
+                  : inspectedSeat.status.replace(/_/g, ' ')}
+              </span>
+              {inspectedSeat.isAccessible && (
+                <span className="inline-flex items-center gap-1 text-[11px] text-[var(--sc-seat-accessible)] font-medium">
+                  <Accessibility className="w-3.5 h-3.5" /> Accessible
+                </span>
+              )}
+            </>
+          ) : (
+            <span className="text-[var(--sc-ink-secondary)]">
+              Hover or focus any seat to inspect section, row, and INR fare.
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={handleZoomOut}
+            disabled={zoom <= MIN_ZOOM}
+            aria-label="Zoom out seat map"
+            className="p-1.5 border border-[var(--sc-border-hairline)] bg-[var(--sc-bg-paper)] rounded-[var(--sc-radius-xs)] text-[var(--sc-ink-primary)] hover:border-[var(--sc-border-strong)] disabled:opacity-40 cursor-pointer"
+          >
+            <ZoomOut className="w-4 h-4" />
+          </button>
+          <span className="font-mono text-[11px] w-12 text-center text-[var(--sc-ink-secondary)] tabular-nums">
+            {Math.round(zoom * 100)}%
+          </span>
+          <button
+            type="button"
+            onClick={handleZoomIn}
+            disabled={zoom >= MAX_ZOOM}
+            aria-label="Zoom in seat map"
+            className="p-1.5 border border-[var(--sc-border-hairline)] bg-[var(--sc-bg-paper)] rounded-[var(--sc-radius-xs)] text-[var(--sc-ink-primary)] hover:border-[var(--sc-border-strong)] disabled:opacity-40 cursor-pointer"
+          >
+            <ZoomIn className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={handleReset}
+            aria-label="Reset zoom"
+            className="p-1.5 border border-[var(--sc-border-hairline)] bg-[var(--sc-bg-paper)] rounded-[var(--sc-radius-xs)] text-[var(--sc-ink-secondary)] hover:text-[var(--sc-ink-primary)] hover:border-[var(--sc-border-strong)] cursor-pointer ml-1"
+          >
+            <RotateCcw className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Scrollable Architectural SVG Viewport */}
+      <div className="overflow-auto p-4 sm:p-6 bg-[#FCFBF9]">
+        <div
+          style={{
+            width: `${zoom * 100}%`,
+            minWidth: '580px',
+            transition: 'width 180ms ease-out',
+          }}
+          className="mx-auto"
+        >
+          <svg
+            viewBox={`0 0 ${seatMap.viewBoxWidth} ${seatMap.viewBoxHeight}`}
+            role="img"
+            aria-label="Interactive architectural seating map"
+            className="w-full h-auto select-none"
+          >
+            <defs>
+              {/* Diagonal Hatch Pattern for HELD_BY_OTHERS */}
+              <pattern
+                id="held-hatch"
+                width="6"
+                height="6"
+                patternTransform="rotate(45 0 0)"
+                patternUnits="userSpaceOnUse"
+              >
+                <rect width="6" height="6" fill="#E8DFCA" />
+                <line x1="0" y1="0" x2="0" y2="6" stroke="#C5B48E" strokeWidth="2" />
+              </pattern>
+            </defs>
+
+            {/* Stage Orientation Banner */}
+            <path
+              d="M 140 52 Q 360 18 580 52"
+              fill="none"
+              stroke="#141413"
+              strokeWidth="2"
+            />
+            <rect
+              x="210"
+              y="28"
+              width="300"
+              height="28"
+              rx="2"
+              fill="#141413"
+            />
+            <text
+              x="360"
+              y="46"
+              textAnchor="middle"
+              fill="#FAF8F5"
+              fontSize="11"
+              fontFamily="JetBrains Mono, monospace"
+              letterSpacing="2.4"
+            >
+              {seatMap.stageLabel}
+            </text>
+
+            {/* Center Aisle Guide */}
+            <line
+              x1="362"
+              y1="95"
+              x2="362"
+              y2="525"
+              stroke="#E6E1D8"
+              strokeWidth="1"
+              strokeDasharray="4 4"
+            />
+            <text
+              x="362"
+              y="542"
+              textAnchor="middle"
+              fill="#8A857C"
+              fontSize="9"
+              fontFamily="JetBrains Mono, monospace"
+              letterSpacing="1.5"
+            >
+              CENTER AISLE
+            </text>
+
+            {/* Section Labels */}
+            <text
+              x="362"
+              y="104"
+              textAnchor="middle"
+              fill="#5C5953"
+              fontSize="10"
+              fontFamily="JetBrains Mono, monospace"
+              letterSpacing="1.4"
+            >
+              ORCHESTRA FRONT • {formatINR(seatMap.sections[0].priceMinor)}
+            </text>
+            <text
+              x="362"
+              y="264"
+              textAnchor="middle"
+              fill="#5C5953"
+              fontSize="10"
+              fontFamily="JetBrains Mono, monospace"
+              letterSpacing="1.4"
+            >
+              DRESS CIRCLE • {formatINR(seatMap.sections[1].priceMinor)}
+            </text>
+            <text
+              x="362"
+              y="424"
+              textAnchor="middle"
+              fill="#5C5953"
+              fontSize="10"
+              fontFamily="JetBrains Mono, monospace"
+              letterSpacing="1.4"
+            >
+              UPPER BALCONY • {formatINR(seatMap.sections[2].priceMinor)}
+            </text>
+
+            {/* Row Labels (Left & Right) */}
+            {rowMarkers.map(([rowLabel, y]) => (
+              <g key={rowLabel}>
+                <text
+                  x="30"
+                  y={y + 4}
+                  textAnchor="middle"
+                  fill="#8A857C"
+                  fontSize="11"
+                  fontFamily="JetBrains Mono, monospace"
+                  fontWeight="600"
+                >
+                  {rowLabel}
+                </text>
+                <text
+                  x="690"
+                  y={y + 4}
+                  textAnchor="middle"
+                  fill="#8A857C"
+                  fontSize="11"
+                  fontFamily="JetBrains Mono, monospace"
+                  fontWeight="600"
+                >
+                  {rowLabel}
+                </text>
+              </g>
+            ))}
+
+            {/* Seat Nodes */}
+            {seatMap.seats.map((seat) => {
+              const isSelected = selectedSeatIds.includes(seat.id);
+              const isInteractive = seat.status === 'AVAILABLE';
+
+              let fill = '#FFFFFF';
+              let stroke = '#141413';
+              let strokeWidth = 1.5;
+
+              if (isSelected) {
+                fill = '#D9381E';
+                stroke = '#D9381E';
+              } else if (seat.status === 'HELD_BY_OTHERS') {
+                fill = 'url(#held-hatch)';
+                stroke = '#9C8A66';
+                strokeWidth = 1.25;
+              } else if (seat.status === 'BOOKED') {
+                fill = '#C7C2B8';
+                stroke = '#8A857C';
+                strokeWidth = 1.25;
+              }
+
+              const statusText = isSelected
+                ? 'Selected by you'
+                : seat.status === 'AVAILABLE'
+                  ? 'Available'
+                  : seat.status === 'HELD_BY_OTHERS'
+                    ? 'Held by another guest'
+                    : 'Booked';
+
+              const ariaLabel = `${seat.sectionName}, Row ${seat.rowLabel}, Seat ${seat.seatNumber}, ${formatINR(seat.priceMinor)}, ${statusText}${seat.isAccessible ? ', Accessible seating' : ''}`;
+
+              return (
+                <g
+                  key={seat.id}
+                  transform={`translate(${seat.x}, ${seat.y})`}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={ariaLabel}
+                  aria-pressed={isSelected}
+                  aria-disabled={!isInteractive}
+                  onClick={() => {
+                    if (isInteractive) onToggleSeat(seat);
+                  }}
+                  onKeyDown={(e) => handleSeatKeyDown(e, seat)}
+                  onMouseEnter={() => setInspectedSeat(seat)}
+                  onFocus={() => setInspectedSeat(seat)}
+                  className={isInteractive ? 'cursor-pointer' : 'cursor-not-allowed'}
+                >
+                  <rect
+                    x="-13"
+                    y="-13"
+                    width="26"
+                    height="26"
+                    rx="4"
+                    fill={fill}
+                    stroke={stroke}
+                    strokeWidth={strokeWidth}
+                  />
+
+                  {/* Seat Number or Status Glyph */}
+                  {isSelected ? (
+                    <text
+                      x="0"
+                      y="4"
+                      textAnchor="middle"
+                      fill="#FFFFFF"
+                      fontSize="11"
+                      fontFamily="JetBrains Mono, monospace"
+                      fontWeight="700"
+                    >
+                      ✓
+                    </text>
+                  ) : seat.status === 'BOOKED' ? (
+                    <text
+                      x="0"
+                      y="4"
+                      textAnchor="middle"
+                      fill="#5C5953"
+                      fontSize="11"
+                      fontFamily="JetBrains Mono, monospace"
+                    >
+                      ×
+                    </text>
+                  ) : (
+                    <text
+                      x="0"
+                      y="3.5"
+                      textAnchor="middle"
+                      fill={seat.status === 'HELD_BY_OTHERS' ? '#5C5953' : '#141413'}
+                      fontSize="9"
+                      fontFamily="JetBrains Mono, monospace"
+                      fontWeight="500"
+                    >
+                      {seat.seatNumber}
+                    </text>
+                  )}
+
+                  {/* Independent Accessible Marker */}
+                  {seat.isAccessible && (
+                    <g transform="translate(10, -10)">
+                      <circle r="5.5" fill="#EFF6FF" stroke="#1D4ED8" strokeWidth="1.2" />
+                      <text
+                        x="0"
+                        y="2.5"
+                        textAnchor="middle"
+                        fill="#1D4ED8"
+                        fontSize="7"
+                        fontFamily="Plus Jakarta Sans, sans-serif"
+                        fontWeight="700"
+                      >
+                        A
+                      </text>
+                    </g>
+                  )}
+                </g>
+              );
+            })}
+          </svg>
+        </div>
+      </div>
+    </div>
+  );
+}

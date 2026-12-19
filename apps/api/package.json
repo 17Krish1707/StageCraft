@@ -1,0 +1,10 @@
+{
+  "name": "@stagecraft/api",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Stagecraft API workspace placeholder (implemented in Milestone 2+)",
+  "scripts": {
+    "build": "echo \"API build deferred to Milestone 2\"",
+    "lint": "echo \"API lint deferred to Milestone 2\""
+  }
+}

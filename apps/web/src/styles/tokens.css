@@ -1,0 +1,63 @@
+:root {
+  /* Brand & Surface Colors */
+  --sc-bg-canvas: #faf8f5;
+  --sc-bg-paper: #ffffff;
+  --sc-bg-subtle: #f3efe8;
+  --sc-bg-ink: #141413;
+
+  /* Ink & Text */
+  --sc-ink-primary: #141413;
+  --sc-ink-secondary: #5c5953;
+  --sc-ink-muted: #8a857c;
+  --sc-ink-inverse: #faf8f5;
+
+  /* Accent & Semantic */
+  --sc-accent: #d9381e;
+  --sc-accent-hover: #b82c15;
+  --sc-accent-soft: #fbeae7;
+
+  /* Seat State Semantics */
+  --sc-seat-available-bg: #ffffff;
+  --sc-seat-available-stroke: #141413;
+  --sc-seat-selected-bg: #d9381e;
+  --sc-seat-held-bg: #e8dfca;
+  --sc-seat-held-stroke: #9c8a66;
+  --sc-seat-booked-bg: #c7c2b8;
+  --sc-seat-booked-stroke: #8a857c;
+  --sc-seat-accessible: #1d4ed8;
+
+  /* Borders */
+  --sc-border-hairline: #e6e1d8;
+  --sc-border-strong: #141413;
+
+  /* Typography */
+  --sc-font-display: 'Instrument Serif', Georgia, serif;
+  --sc-font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  --sc-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+  /* Spacing */
+  --sc-space-1: 0.25rem;
+  --sc-space-2: 0.5rem;
+  --sc-space-3: 0.75rem;
+  --sc-space-4: 1rem;
+  --sc-space-6: 1.5rem;
+  --sc-space-8: 2rem;
+  --sc-space-12: 3rem;
+  --sc-space-16: 4rem;
+
+  /* Radius (restrained editorial geometry) */
+  --sc-radius-none: 0px;
+  --sc-radius-xs: 2px;
+  --sc-radius-sm: 4px;
+  --sc-radius-md: 6px;
+  --sc-radius-pill: 9999px;
+
+  /* Shadows */
+  --sc-shadow-subtle: 0 1px 2px rgba(20, 20, 19, 0.04);
+  --sc-shadow-elevated: 0 8px 24px -6px rgba(20, 20, 19, 0.08);
+
+  /* Transitions */
+  --sc-ease-editorial: cubic-bezier(0.22, 1, 0.36, 1);
+  --sc-duration-fast: 150ms;
+  --sc-duration-base: 240ms;
+}

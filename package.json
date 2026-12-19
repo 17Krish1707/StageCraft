@@ -1,0 +1,17 @@
+{
+  "name": "stagecraft",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "apps/api",
+    "apps/web"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=@stagecraft/web",
+    "dev:web": "npm run dev --workspace=@stagecraft/web",
+    "build": "npm run build --workspace=@stagecraft/web",
+    "build:web": "npm run build --workspace=@stagecraft/web",
+    "lint": "npm run lint --workspace=@stagecraft/web",
+    "typecheck": "npm run typecheck --workspace=@stagecraft/web"
+  }
+}
