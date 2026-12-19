@@ -19,6 +19,7 @@ const envSchema = z.object({
       'JWT_ACCESS_SECRET must be replaced with a real random secret, not the placeholder',
     ),
   JWT_ACCESS_EXPIRES_IN: z.string().default('15m'),
+  REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().positive().max(90).default(7),
 });
 
 const parsed = envSchema.safeParse(process.env);

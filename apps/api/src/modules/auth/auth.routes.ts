@@ -7,10 +7,21 @@ import {
   loginUser,
   registerCustomer,
 } from './auth.service.js';
+import { requireTrustedOrigin } from './origin.middleware.js';
+import {
+  clearRefreshCookie,
+  REFRESH_COOKIE_NAME,
+  setRefreshCookie,
+} from './refresh-cookie.js';
+import {
+  createRefreshSession,
+  revokeRefreshSessionByToken,
+  rotateRefreshSession,
+} from './refresh-session.service.js';
 
 export const authRouter = Router();
 
-authRouter.post('/register', async (req, res, next) => {
+authRouter.post('/register', requireTrustedOrigin, async (req, res, next) => {
   try {
     const parsed = registerSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -19,13 +30,16 @@ authRouter.post('/register', async (req, res, next) => {
     }
 
     const result = await registerCustomer(parsed.data);
+    const session = await createRefreshSession(result.user.id);
+    setRefreshCookie(res, session.rawRefreshToken, session.expiresAt);
+
     res.status(201).json(result);
   } catch (error) {
     next(error);
   }
 });
 
-authRouter.post('/login', async (req, res, next) => {
+authRouter.post('/login', requireTrustedOrigin, async (req, res, next) => {
   try {
     const parsed = loginSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -34,7 +48,39 @@ authRouter.post('/login', async (req, res, next) => {
     }
 
     const result = await loginUser(parsed.data);
+    const session = await createRefreshSession(result.user.id);
+    setRefreshCookie(res, session.rawRefreshToken, session.expiresAt);
+
     res.status(200).json(result);
+  } catch (error) {
+    next(error);
+  }
+});
+
+authRouter.post('/refresh', requireTrustedOrigin, async (req, res, next) => {
+  try {
+    const rawToken = req.cookies?.[REFRESH_COOKIE_NAME] as string | undefined;
+    if (!rawToken) {
+      throw new AppError(401, 'MISSING_REFRESH_TOKEN', 'Refresh token cookie is missing.');
+    }
+
+    const rotated = await rotateRefreshSession(rawToken);
+    setRefreshCookie(res, rotated.rawRefreshToken, rotated.expiresAt);
+
+    res.status(200).json(rotated.auth);
+  } catch (error) {
+    clearRefreshCookie(res);
+    next(error);
+  }
+});
+
+authRouter.post('/logout', requireTrustedOrigin, async (req, res, next) => {
+  try {
+    const rawToken = req.cookies?.[REFRESH_COOKIE_NAME] as string | undefined;
+    await revokeRefreshSessionByToken(rawToken);
+    clearRefreshCookie(res);
+
+    res.status(200).json({ loggedOut: true });
   } catch (error) {
     next(error);
   }
