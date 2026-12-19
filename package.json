@@ -9,9 +9,11 @@
   "scripts": {
     "dev": "npm run dev --workspace=@stagecraft/web",
     "dev:web": "npm run dev --workspace=@stagecraft/web",
-    "build": "npm run build --workspace=@stagecraft/web",
+    "dev:api": "npm run dev --workspace=@stagecraft/api",
+    "build": "npm run build --workspace=@stagecraft/web && npm run build --workspace=@stagecraft/api",
     "build:web": "npm run build --workspace=@stagecraft/web",
-    "lint": "npm run lint --workspace=@stagecraft/web",
-    "typecheck": "npm run typecheck --workspace=@stagecraft/web"
+    "build:api": "npm run build --workspace=@stagecraft/api",
+    "lint": "npm run lint --workspace=@stagecraft/web && npm run lint --workspace=@stagecraft/api",
+    "typecheck": "npm run typecheck --workspace=@stagecraft/web && npm run typecheck --workspace=@stagecraft/api"
   }
 }
