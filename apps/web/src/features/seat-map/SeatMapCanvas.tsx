@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from 'react';
+import { useRef, useState, type KeyboardEvent } from 'react';
 import { Accessibility, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
 import type { SeatNode, ShowSeatMapData } from '../../data/types';
 import { formatINR } from '../../lib/format';
@@ -9,9 +9,41 @@ interface SeatMapCanvasProps {
   onToggleSeat: (seat: SeatNode) => void;
 }
 
+type ArrowDirection = 'ArrowLeft' | 'ArrowRight' | 'ArrowUp' | 'ArrowDown';
+
 const MIN_ZOOM = 0.85;
 const MAX_ZOOM = 1.75;
 const ZOOM_STEP = 0.2;
+
+function findNextSeat(
+  seats: SeatNode[],
+  current: SeatNode,
+  direction: ArrowDirection,
+): SeatNode | null {
+  if (direction === 'ArrowLeft' || direction === 'ArrowRight') {
+    const sameRowCandidates = seats.filter((s) => {
+      if (s.id === current.id || Math.abs(s.y - current.y) >= 10) return false;
+      return direction === 'ArrowRight' ? s.x > current.x : s.x < current.x;
+    });
+    if (sameRowCandidates.length === 0) return null;
+    sameRowCandidates.sort((a, b) => Math.abs(a.x - current.x) - Math.abs(b.x - current.x));
+    return sameRowCandidates[0];
+  }
+
+  const verticalCandidates = seats.filter((s) =>
+    direction === 'ArrowDown' ? s.y > current.y + 5 : s.y < current.y - 5,
+  );
+  if (verticalCandidates.length === 0) return null;
+
+  const nearestRowDist = Math.min(
+    ...verticalCandidates.map((s) => Math.abs(s.y - current.y)),
+  );
+  const nearestRowSeats = verticalCandidates.filter(
+    (s) => Math.abs(Math.abs(s.y - current.y) - nearestRowDist) < 10,
+  );
+  nearestRowSeats.sort((a, b) => Math.abs(a.x - current.x) - Math.abs(b.x - current.x));
+  return nearestRowSeats[0] ?? null;
+}
 
 export function SeatMapCanvas({
   seatMap,
@@ -20,6 +52,15 @@ export function SeatMapCanvas({
 }: SeatMapCanvasProps) {
   const [zoom, setZoom] = useState(1);
   const [inspectedSeat, setInspectedSeat] = useState<SeatNode | null>(null);
+  const [focusedSeatId, setFocusedSeatId] = useState<string | null>(
+    () => seatMap.seats[0]?.id ?? null,
+  );
+  const seatRefs = useRef<Record<string, SVGGElement | null>>({});
+
+  const activeFocusId =
+    focusedSeatId && seatMap.seats.some((s) => s.id === focusedSeatId)
+      ? focusedSeatId
+      : (seatMap.seats[0]?.id ?? null);
 
   const handleZoomIn = () => setZoom((z) => Math.min(MAX_ZOOM, Number((z + ZOOM_STEP).toFixed(2))));
   const handleZoomOut = () => setZoom((z) => Math.max(MIN_ZOOM, Number((z - ZOOM_STEP).toFixed(2))));
@@ -30,6 +71,22 @@ export function SeatMapCanvas({
       e.preventDefault();
       if (seat.status === 'AVAILABLE') {
         onToggleSeat(seat);
+      }
+      return;
+    }
+
+    if (
+      e.key === 'ArrowLeft' ||
+      e.key === 'ArrowRight' ||
+      e.key === 'ArrowUp' ||
+      e.key === 'ArrowDown'
+    ) {
+      e.preventDefault();
+      const nextSeat = findNextSeat(seatMap.seats, seat, e.key);
+      if (nextSeat) {
+        setFocusedSeatId(nextSeat.id);
+        setInspectedSeat(nextSeat);
+        seatRefs.current[nextSeat.id]?.focus();
       }
     }
   };
@@ -123,8 +180,8 @@ export function SeatMapCanvas({
         >
           <svg
             viewBox={`0 0 ${seatMap.viewBoxWidth} ${seatMap.viewBoxHeight}`}
-            role="img"
-            aria-label="Interactive architectural seating map"
+            role="group"
+            aria-label="Interactive architectural seating map. Use arrow keys to move between seats and Enter or Space to select available seats."
             className="w-full h-auto select-none"
           >
             <defs>
@@ -288,18 +345,25 @@ export function SeatMapCanvas({
               return (
                 <g
                   key={seat.id}
+                  ref={(el) => {
+                    seatRefs.current[seat.id] = el;
+                  }}
                   transform={`translate(${seat.x}, ${seat.y})`}
                   role="button"
-                  tabIndex={0}
+                  tabIndex={seat.id === activeFocusId ? 0 : -1}
                   aria-label={ariaLabel}
                   aria-pressed={isSelected}
                   aria-disabled={!isInteractive}
                   onClick={() => {
+                    setFocusedSeatId(seat.id);
                     if (isInteractive) onToggleSeat(seat);
                   }}
                   onKeyDown={(e) => handleSeatKeyDown(e, seat)}
                   onMouseEnter={() => setInspectedSeat(seat)}
-                  onFocus={() => setInspectedSeat(seat)}
+                  onFocus={() => {
+                    setFocusedSeatId(seat.id);
+                    setInspectedSeat(seat);
+                  }}
                   className={isInteractive ? 'cursor-pointer' : 'cursor-not-allowed'}
                 >
                   <rect

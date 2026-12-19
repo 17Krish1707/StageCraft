@@ -10,7 +10,7 @@
 - **Positioning:** An editorial, high-craft cultural ticketing platform for concerts, theater, independent festivals, and live talks. Instead of feeling like a sterile SaaS admin panel or a cluttered ticket reseller, Stagecraft treats every event like a curated magazine feature and every seat map like an architectural blueprint.
 - **Visual Metaphor:** *Playbill meets Swiss Typography & Architectural Drafting.*
   - **Discovery pages** feel editorial: generous whitespace, asymmetric magazine grids, bold display serif/sans pairings, subtle paper warmth, and crisp metadata pills.
-  - **Seat selection** feels tactile and spatial: a high-contrast drafting canvas with zoom/pan, clear stage orientation, and unmistakable seat states (`AVAILABLE`, `SELECTED_BY_YOU`, `HELD_BY_OTHERS`, `BOOKED`, `ACCESSIBLE`).
+  - **Seat selection** feels tactile and spatial: a high-contrast drafting canvas with zoom/pan, clear stage orientation, and unmistakable seat states (`AVAILABLE`, `SELECTED_BY_YOU`, `HELD_BY_OTHERS`, `BOOKED`), with accessibility (`is_accessible`) modeled as an independent seat property rather than an inventory status.
   - **Organizer console** feels like a purpose-built production control room: dense only where operational telemetry matters (live fill rate, hold-to-conversion funnel, revenue in ₹), with clean tabular typography (`tabular-nums`) and zero decorative clutter.
 
 ### 1.2 Color Palette & Typography
@@ -130,7 +130,7 @@
 ### 5. Booking & Seat State Machines
 
 #### ShowSeat State Machine (Current Inventory State Only)
-Only `AVAILABLE`, `HELD`, and `BOOKED` exist as `ShowSeat` states. When a `CONFIRMED` or `PENDING_HOLD` booking is cancelled (if permitted), the `Booking` transitions to `CANCELLED` and the corresponding `ShowSeat` returns directly to `AVAILABLE`.
+Only `AVAILABLE`, `HELD`, and `BOOKED` exist as `ShowSeat` states. Confirmed bookings **cannot** be cancelled in the MVP (`BOOKED` is terminal for a showtime). Only `PENDING_HOLD` bookings can be released by the user or expired, returning their `ShowSeat` rows to `AVAILABLE`. Accessibility (`is_accessible`) is an independent boolean property on `seats`, not an inventory status.
 
 ```mermaid
 stateDiagram-v2
@@ -138,17 +138,15 @@ stateDiagram-v2
     AVAILABLE --> HELD : Hold acquired (atomic tx + lock)
     HELD --> BOOKED : Payment confirmed (before expires_at)
     HELD --> AVAILABLE : User releases hold OR Hold expires
-    BOOKED --> AVAILABLE : Booking cancelled (if permitted)
 ```
 
 #### Booking State Machine
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING_HOLD : Hold request succeeds
-    PENDING_HOLD --> CONFIRMED : Simulated payment succeeds (idempotent)
+    PENDING_HOLD --> CONFIRMED : Simulated payment succeeds (idempotent, terminal in MVP)
     PENDING_HOLD --> EXPIRED : Hold TTL elapsed (sweeper / lazy expiry)
-    PENDING_HOLD --> CANCELLED : User releases hold / cancels checkout
-    CONFIRMED --> CANCELLED : Post-booking cancellation (if permitted)
+    PENDING_HOLD --> CANCELLED : User releases pending hold / cancels checkout
 ```
 
 ### 6. PostgreSQL Entity & Relationship Proposal
@@ -304,7 +302,7 @@ erDiagram
 | `POST /api/auth/logout` | Cookie + Origin check | Revoke current `refresh_sessions` row and clear cookie |
 | `GET /api/events` | Public | List published events (filter by category, city, date) |
 | `GET /api/events/:slug` | Public | Event details + showtimes |
-| `GET /api/shows/:showId/seats` | Public | Full seat map state (lazily treats `HELD` with `hold_expires_at < NOW()` as `AVAILABLE`) |
+| `GET /api/shows/:showId/seats` | Public | Read-only seat map state (derives effective `AVAILABLE` when `status = 'HELD' AND hold_expires_at < NOW()` without mutating rows) |
 | `POST /api/shows/:showId/holds` | Customer | Atomically hold 1–6 seats (`Idempotency-Key` header, scope `HOLD_CREATE`) |
 | `DELETE /api/bookings/:bookingId/hold` | Customer | Explicitly release an active hold |
 | `POST /api/bookings/:bookingId/confirm` | Customer | Simulated payment + atomic confirmation (`Idempotency-Key` header, scope `BOOKING_CONFIRM`) |
@@ -380,10 +378,12 @@ Every operation that locks both `bookings` and `show_seats` **must** follow one 
 
 #### Scoped Idempotency & Simulated Payment Scenarios
 - **Two Separate Scopes:** `HOLD_CREATE` (`POST /holds`) and `BOOKING_CONFIRM` (`POST /confirm`), stored in `idempotency_keys` keyed by `(user_id, scope, idempotency_key)` with a SHA-256 `request_hash`.
-- **Persistence & Retry Behaviour:**
-  - Before executing business logic (or inside the same transaction), check `(user_id, scope, idempotency_key)`.
-  - If found with **matching `request_hash`**: return the stored `response_status` and `response_body` immediately without re-running mutations.
-  - If found with **different `request_hash`**: return `409 Conflict` (`IDEMPOTENCY_KEY_CONFLICT`).
+- **Atomic Claim & Retry Behaviour (No Check-Then-Insert):**
+  - Inside the transaction, **atomically claim** the key first using `INSERT INTO idempotency_keys (user_id, scope, idempotency_key, request_hash, ...) VALUES (...) ON CONFLICT (user_id, scope, idempotency_key) DO NOTHING RETURNING id`.
+  - If the insert returns a row, this request owns the claim, executes the mutation, updates `response_status`/`response_body` on the `idempotency_keys` row, and commits.
+  - If `ON CONFLICT` triggers (0 rows returned), read the existing row (`FOR SHARE` or after it commits):
+    - If `request_hash` **matches**: return the stored `response_status` and `response_body` without re-running mutations.
+    - If `request_hash` **differs**: return `409 Conflict` (`IDEMPOTENCY_KEY_CONFLICT`).
 - **Simulated Payment Outcomes (`POST /confirm`):**
   1. `SUCCESS`: Records `payment_attempts (SUCCEEDED)`, confirms booking, saves `idempotency_keys`, commits, returns `200 OK`.
   2. `DECLINED` *(Definite Failure)*: Records `payment_attempts (FAILED)`, leaves `booking` in `PENDING_HOLD` (if not expired) so the user can retry with a new `Idempotency-Key` and another payment method; returns `402 Payment Required` / `400`.
@@ -393,6 +393,7 @@ Every operation that locks both `bookings` and `show_seats` **must** follow one 
 We explicitly separate **database correctness** from **eventual UI cleanup**:
 1. **Database Correctness (Immediate via SQL `NOW()`):**
    - Every read (`GET /seats`), hold (`POST /holds`), and confirm (`POST /confirm`) evaluates expiration against PostgreSQL `NOW()` (never Node.js server clock).
+   - `GET /api/shows/:showId/seats` is strictly **read-only**: it derives effective availability in SQL (`CASE WHEN status = 'HELD' AND hold_expires_at < NOW() THEN 'AVAILABLE' ELSE status END`) without mutating `show_seats` rows.
    - An expired hold (`hold_expires_at < NOW()`) is **immediately** unavailable for confirmation and **immediately** eligible to be claimed by a new hold—even if the background sweeper has not run yet.
 2. **Eventual UI & Record Cleanup (Bounded Sweeper):**
    - Every 10–15 seconds, a background sweeper runs in bounded batches:
@@ -427,10 +428,11 @@ We explicitly separate **database correctness** from **eventual UI cleanup**:
 - **Best-Effort Delivery & Reconciliation:** Socket.IO delivery is explicitly **best-effort** (no guaranteed delivery). On `connect` / `reconnect`, clients refetch `GET /api/shows/:showId/seats` to reconcile any missed deltas. A transactional outbox pattern can be added post-MVP if guaranteed event delivery is required.
 
 ### 12. Authentication & Authorization Approach
-- **Registration Security:** `POST /api/auth/register` **always** assigns `role = 'CUSTOMER'` and ignores/rejects any `role` field in the request body. `ORGANIZER` and `ADMIN` accounts are provisioned only via controlled seed data, admin action, or invitation flow.
+- **Registration Security:** `POST /api/auth/register` **always** assigns `role = 'CUSTOMER'` and ignores/rejects any `role` field in the request body. `ORGANIZER` and `ADMIN` accounts are seeded via `prisma/seed.ts` using **environment-provided credentials** (never hardcoded passwords).
 - **Token & Session Architecture:**
   - **Access Token:** Short-lived JWT (e.g., 15 minutes), returned in the JSON response body and stored **only in memory** on the React frontend (never `localStorage` or `sessionStorage`).
   - **Refresh Token:** Opaque cryptographically random token stored in an `HttpOnly`, `Secure` (in HTTPS/prod), `SameSite=Lax` cookie.
+  - **Same-Site Deployment Requirement:** Because the refresh token uses `SameSite=Lax` cookies on `POST /api/auth/refresh` and `POST /api/auth/logout`, the frontend and API must be served from the **same site** (same registrable domain, or via a reverse proxy / Vite dev proxy routing `/api` to the API) so the browser attaches the refresh cookie on XHR/fetch requests.
   - **PostgreSQL Persistence & Rotation:** Only the SHA-256 `token_hash` is persisted in `refresh_sessions` alongside `family_id`, `expires_at`, `revoked_at`, and `replaced_by_id`. Every `POST /auth/refresh` rotates the token (revoking the old one and issuing a new one in the same `family_id`). If a revoked token is reused (theft indicator), the entire `family_id` is revoked.
   - **Logout & Revocation:** `POST /auth/logout` marks the session `revoked_at = NOW()` and clears the cookie.
   - **CSRF / Origin Protection:** Cookie-authenticated endpoints (`/auth/refresh`, `/auth/logout`) validate `Origin` / `Referer` headers against the allowed frontend origin in addition to `SameSite=Lax`.
@@ -591,16 +593,15 @@ stagecraft/
 
 ---
 
-## Part 4: Confirmed Decisions & Remaining Open Items
+## Part 4: Finalized Decisions (All Confirmed for MVP)
 
-### Confirmed Decisions (Locked In)
 - **Working Name:** Stagecraft
 - **Currency:** `INR` (`₹`), stored as integer `price_minor` (paise) + `currency_code`
-- **Auth:** Short-lived JWT access token in memory + opaque rotating refresh token in `HttpOnly`, `Secure`, `SameSite=Lax` cookie (hash-only in Postgres) + `Origin`/CSRF checks
-- **Venue Builder:** Parametric section/row/seat grid generator with visual preview (CSV/JSON deferred)
-- **Monorepo:** `npm workspaces` (`apps/api`, `apps/web`), Modular Monolith
-
-### Remaining Unresolved Decisions (Minor — Can Be Confirmed Now or at Milestone Start)
-1. **Default Hold Duration & Seat Cap:** Confirm `300` seconds (5 minutes) default hold TTL and `6` seats max per hold.
-2. **Post-Confirmation Cancellation Policy:** For MVP, should `CONFIRMED` bookings support customer self-cancellation (returning `show_seats` to `AVAILABLE`), or only organizer-initiated cancellation?
-3. **Organizer Provisioning in MVP:** Confirm starting with seeded organizer accounts in `prisma/seed.ts` (plus an optional `ADMIN` CLI/endpoint to promote/invite organizers) so we don't spend MVP time building an email-invite system.
+- **Hold Policy:** Default hold TTL is **300 seconds** (5 minutes); maximum **6 seats** per hold.
+- **Cancellation Policy:** **Confirmed bookings cannot be cancelled in the MVP** (`BOOKED` / `CONFIRMED` is terminal). **Pending holds can be released** by the user (`CANCELLED`) or **expire** (`EXPIRED`), returning seats to `AVAILABLE`.
+- **Accessibility Modeling:** Accessibility (`is_accessible`) is an **independent boolean seat property**, not an inventory status.
+- **Auth & Same-Site Cookies:** Short-lived JWT access token in memory + opaque rotating refresh token in `HttpOnly`, `Secure`, `SameSite=Lax` cookie (hash-only in Postgres) + `Origin`/CSRF checks. Frontend and API must be deployed **same-site** (or proxied under the same origin) for refresh cookies.
+- **Organizer Provisioning:** Seeded via `prisma/seed.ts` using **environment-provided credentials**; never hardcode passwords.
+- **Idempotency & Read Semantics:** Idempotency keys (`HOLD_CREATE`, `BOOKING_CONFIRM`) are **claimed atomically** (`ON CONFLICT DO NOTHING`), never via check-then-insert. `GET /seats` derives effective availability using PostgreSQL `NOW()` **without mutating rows**.
+- **Real-Time Delivery:** Socket.IO events are emitted **only after** successful database commit (best-effort, with reconnect reconciliation).
+- **Venue Builder & Monorepo:** Parametric section/row/seat grid generator with visual preview (CSV/JSON deferred); `npm workspaces` (`apps/api`, `apps/web`), Modular Monolith.
