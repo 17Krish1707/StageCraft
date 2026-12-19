@@ -39,10 +39,14 @@ export function signAccessToken(userId: string, role: UserRole): string {
   });
 }
 
-export async function registerCustomer(input: RegisterInput): Promise<AuthResponse> {
-  const passwordHash = await argon2.hash(input.password, {
+export async function hashPassword(password: string): Promise<string> {
+  return argon2.hash(password, {
     type: argon2.argon2id,
   });
+}
+
+export async function registerCustomer(input: RegisterInput): Promise<AuthResponse> {
+  const passwordHash = await hashPassword(input.password);
 
   try {
     const user = await prisma.user.create({

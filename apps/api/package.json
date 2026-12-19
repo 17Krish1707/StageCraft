@@ -13,7 +13,8 @@
     "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate",
     "prisma:migrate": "prisma migrate dev",
-    "db:smoke": "tsx src/scripts/db-smoke.ts"
+    "db:smoke": "tsx src/scripts/db-smoke.ts",
+    "provision:organizer": "tsx src/scripts/provision-organizer.ts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.0.0",

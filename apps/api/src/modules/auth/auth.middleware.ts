@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
 import { env } from '../../config/env.js';
+import { prisma } from '../../config/prisma.js';
 import type { UserRole } from '../../generated/prisma/enums.js';
 import { AppError } from '../../shared/errors.js';
 
@@ -44,4 +45,40 @@ export function requireAuth(req: Request, _res: Response, next: NextFunction): v
   } catch {
     next(new AppError(401, 'INVALID_TOKEN', 'Invalid or expired access token.'));
   }
+}
+
+/**
+ * Authorizes requests against the user's current authoritative role in PostgreSQL
+ * rather than trusting the short-lived JWT role claim alone.
+ */
+export function requireRole(...allowedRoles: UserRole[]) {
+  return async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
+    if (!req.auth) {
+      next(new AppError(401, 'UNAUTHORIZED', 'Authentication required.'));
+      return;
+    }
+
+    try {
+      const dbUser = await prisma.user.findUnique({
+        where: { id: req.auth.userId },
+        select: { role: true },
+      });
+
+      if (!dbUser) {
+        next(new AppError(401, 'UNAUTHORIZED', 'Authenticated user no longer exists.'));
+        return;
+      }
+
+      req.auth.role = dbUser.role;
+
+      if (!allowedRoles.includes(dbUser.role)) {
+        next(new AppError(403, 'FORBIDDEN', 'You do not have permission to access this resource.'));
+        return;
+      }
+
+      next();
+    } catch (error) {
+      next(error);
+    }
+  };
 }
