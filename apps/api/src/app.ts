@@ -1,15 +1,37 @@
+import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
+import { env } from './config/env.js';
+import { authRouter } from './modules/auth/auth.routes.js';
 import { healthRouter } from './modules/health/health.routes.js';
 import { errorHandler, notFoundHandler } from './shared/errors.js';
 
 export function createApp() {
   const app = express();
 
+  const allowedOrigins = env.CORS_ORIGIN.split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+
   app.use(helmet());
+  app.use(
+    cors({
+      origin(origin, callback) {
+        // Allow non-browser requests (e.g. curl, Supertest) with no Origin header,
+        // and strictly allow only configured frontend origins for browser requests.
+        if (!origin || allowedOrigins.includes(origin)) {
+          callback(null, true);
+          return;
+        }
+        callback(null, false);
+      },
+      credentials: true,
+    }),
+  );
   app.use(express.json());
 
   app.use('/api/health', healthRouter);
+  app.use('/api/auth', authRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);
