@@ -5,6 +5,7 @@ import helmet from 'helmet';
 import { env } from './config/env.js';
 import { adminRouter } from './modules/admin/admin.routes.js';
 import { authRouter } from './modules/auth/auth.routes.js';
+import { eventsRouter } from './modules/events/events.routes.js';
 import { healthRouter } from './modules/health/health.routes.js';
 import { organizerRouter } from './modules/organizer/organizer.routes.js';
 import { errorHandler, notFoundHandler } from './shared/errors.js';
@@ -36,6 +37,7 @@ export function createApp() {
 
   app.use('/api/health', healthRouter);
   app.use('/api/auth', authRouter);
+  app.use('/api/events', eventsRouter);
   app.use('/api/organizer', organizerRouter);
   app.use('/api/admin', adminRouter);
 
