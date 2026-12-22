@@ -1,6 +1,6 @@
 import { useRef, useState, type KeyboardEvent } from 'react';
 import { Accessibility, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
-import type { SeatNode, ShowSeatMapData } from '../../data/types';
+import type { SeatNode, ShowSeatMapData } from './types';
 import { formatINR } from '../../lib/format';
 
 interface SeatMapCanvasProps {

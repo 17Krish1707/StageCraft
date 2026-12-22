@@ -1,4 +1,4 @@
-import type { SeatInventoryStatus, SeatNode, SeatSectionMeta, ShowSeatMapData } from './types';
+import type { SeatInventoryStatus, SeatNode, SeatSectionMeta, ShowSeatMapData } from '../types';
 
 const SECTIONS: SeatSectionMeta[] = [
   {

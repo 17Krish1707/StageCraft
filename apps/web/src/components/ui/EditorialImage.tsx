@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Ticket } from 'lucide-react';
 
 interface EditorialImageProps {
-  src: string;
+  src?: string;
   alt: string;
   fallbackTone?: string;
   className?: string;
@@ -16,16 +16,16 @@ export function EditorialImage({
 }: EditorialImageProps) {
   const [failed, setFailed] = useState(false);
 
-  if (failed) {
+  if (!src || failed) {
     return (
       <div
         role="img"
         aria-label={alt}
         style={{ backgroundColor: fallbackTone }}
-        className={`flex flex-col items-center justify-center text-[#FAF8F5]/75 p-6 ${className}`}
+        className={`flex flex-col items-center justify-center text-[#FAF8F5]/80 p-6 ${className}`}
       >
         <Ticket className="w-8 h-8 mb-2 opacity-70" strokeWidth={1.5} />
-        <span className="font-editorial text-lg text-center">{alt}</span>
+        <span className="font-editorial text-lg text-center max-w-xs">{alt}</span>
       </div>
     );
   }

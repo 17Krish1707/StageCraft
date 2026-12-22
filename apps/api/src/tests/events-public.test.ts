@@ -349,4 +349,36 @@ describe('Milestone 2C1 — Public Event Discovery & Detail API', () => {
       },
     });
   });
+
+  it('14. supports case-insensitive q search across title, venue name, and city combined with filters & pagination', async () => {
+    // Search by partial event title
+    const byTitle = await request(app).get(`/api/events?city=Mumbai-${runId}&q=tansen`);
+    expect(byTitle.status).toBe(200);
+    expect(byTitle.body.events).toHaveLength(1);
+    expect(byTitle.body.events[0].slug).toBe(publishedSlug1);
+
+    // Search by venue name
+    const byVenue = await request(app).get(`/api/events?q=${encodeURIComponent(`Opera House ${runId}`)}`);
+    expect(byVenue.status).toBe(200);
+    expect(byVenue.body.pagination.total).toBe(3);
+
+    // Combined q + category + pagination across matching DB records
+    const combined = await request(app).get(
+      `/api/events?city=Mumbai-${runId}&category=Classical-${runId}&q=opera&page=1&limit=1`,
+    );
+    expect(combined.status).toBe(200);
+    expect(combined.body.events).toHaveLength(1);
+    expect(combined.body.pagination).toEqual({
+      page: 1,
+      limit: 1,
+      total: 2,
+      totalPages: 2,
+    });
+
+    // Empty search result
+    const noMatch = await request(app).get(`/api/events?q=NoSuchMatch-${runId}`);
+    expect(noMatch.status).toBe(200);
+    expect(noMatch.body.events).toEqual([]);
+    expect(noMatch.body.pagination.total).toBe(0);
+  });
 });

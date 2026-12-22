@@ -127,6 +127,15 @@ export async function listPublishedEvents(
     ...(query.city
       ? { venue: { city: { equals: query.city, mode: 'insensitive' } } }
       : {}),
+    ...(query.q
+      ? {
+          OR: [
+            { title: { contains: query.q, mode: 'insensitive' } },
+            { venue: { name: { contains: query.q, mode: 'insensitive' } } },
+            { venue: { city: { contains: query.q, mode: 'insensitive' } } },
+          ],
+        }
+      : {}),
   };
 
   const skip = (query.page - 1) * query.limit;

@@ -10,6 +10,7 @@ export const listEventsQuerySchema = z.object({
     .default(12),
   city: z.string().trim().min(1).max(100).optional(),
   category: z.string().trim().min(1).max(100).optional(),
+  q: z.string().trim().min(1).max(100).optional(),
 });
 
 export const eventSlugParamSchema = z.object({

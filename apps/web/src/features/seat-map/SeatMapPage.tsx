@@ -1,12 +1,14 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { AlertCircle, ArrowLeft, Calendar, MapPin } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Calendar, Info, MapPin, RefreshCw } from 'lucide-react';
 import { PageShell } from '../../components/layout/PageShell';
 import { Button } from '../../components/ui/Button';
-import { findEventBySlug, findShowtimeById } from '../../data/mockEvents';
-import { getMockSeatMap } from '../../data/mockSeatLayout';
-import type { SeatNode } from '../../data/types';
+import { getMockSeatMap } from './prototype/mockSeatLayout';
+import type { SeatNode } from './types';
+import { ApiClientError, isAbortError } from '../../lib/api';
+import { fetchPublicEventBySlug } from '../../lib/eventsApi';
 import { formatEventDate, formatShowTime } from '../../lib/format';
+import type { PublicEventDto } from '../../types/events';
 import { BookingSummaryRail } from './BookingSummaryRail';
 import { SeatLegend } from './SeatLegend';
 import { SeatMapCanvas } from './SeatMapCanvas';
@@ -15,23 +17,93 @@ const MAX_SEATS_PER_SELECTION = 6;
 
 export function SeatMapPage() {
   const { slug, showId } = useParams<{ slug: string; showId: string }>();
-  const event = slug ? findEventBySlug(slug) : undefined;
-  const showtime = event && showId ? findShowtimeById(event, showId) : undefined;
+
+  const [event, setEvent] = useState<PublicEventDto | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [notFound, setNotFound] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+
+  const [selectedSeatIds, setSelectedSeatIds] = useState<string[]>([]);
+  const [limitWarning, setLimitWarning] = useState(false);
+  const [prototypeNoticeVisible, setPrototypeNoticeVisible] = useState(false);
+
+  useEffect(() => {
+    if (!slug) {
+      setNotFound(true);
+      setLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setLoading(true);
+    setNotFound(false);
+    setErrorMessage(null);
+
+    fetchPublicEventBySlug(slug, controller.signal)
+      .then((res) => {
+        setEvent(res.event);
+        setLoading(false);
+      })
+      .catch((err: unknown) => {
+        if (isAbortError(err)) return;
+        if (err instanceof ApiClientError && err.status === 404) {
+          setNotFound(true);
+          setLoading(false);
+          return;
+        }
+        const msg =
+          err instanceof ApiClientError
+            ? err.message
+            : 'Unable to load showtime details right now.';
+        setErrorMessage(msg);
+        setLoading(false);
+      });
+
+    return () => controller.abort();
+  }, [slug, reloadKey]);
+
+  const showtime = event?.showtimes.find((s) => s.id === showId) ?? null;
 
   const seatMap = useMemo(
     () => (showtime ? getMockSeatMap(showtime.id) : null),
     [showtime],
   );
 
-  const [selectedSeatIds, setSelectedSeatIds] = useState<string[]>([]);
-  const [limitWarning, setLimitWarning] = useState(false);
-  const [prototypeNoticeVisible, setPrototypeNoticeVisible] = useState(false);
+  if (loading) {
+    return (
+      <PageShell>
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-6">
+          <div className="h-16 w-1/2 bg-[var(--sc-bg-subtle)] animate-pulse" />
+          <div className="h-96 w-full bg-[var(--sc-bg-subtle)] animate-pulse" />
+        </div>
+      </PageShell>
+    );
+  }
 
-  if (!event || !showtime || !seatMap) {
+  if (errorMessage) {
+    return (
+      <PageShell>
+        <div className="max-w-xl mx-auto px-4 py-20 text-center space-y-4">
+          <AlertCircle className="w-8 h-8 text-[var(--sc-accent)] mx-auto" />
+          <h1 className="font-editorial text-3xl">Could not load showtime</h1>
+          <p className="text-sm text-[var(--sc-ink-secondary)]">{errorMessage}</p>
+          <Button variant="secondary" onClick={() => setReloadKey((k) => k + 1)}>
+            <RefreshCw className="w-4 h-4" /> Retry
+          </Button>
+        </div>
+      </PageShell>
+    );
+  }
+
+  if (notFound || !event || !showtime || !seatMap) {
     return (
       <PageShell>
         <div className="max-w-3xl mx-auto px-4 py-20 text-center">
           <h1 className="font-editorial text-4xl">Showtime not found</h1>
+          <p className="mt-2 text-sm text-[var(--sc-ink-secondary)]">
+            This showtime may have passed, closed, or does not exist.
+          </p>
           <Link to="/" className="inline-block mt-6">
             <Button variant="secondary">Return to Programme</Button>
           </Link>
@@ -100,7 +172,18 @@ export function SeatMapPage() {
           </div>
 
           <span className="text-[11px] font-mono uppercase tracking-wider px-3 py-1.5 bg-[var(--sc-bg-subtle)] border border-[var(--sc-border-hairline)] text-[var(--sc-ink-secondary)] self-start md:self-auto">
-            Milestone 1 UI Prototype
+            Seat Map: UI Prototype Only
+          </span>
+        </div>
+
+        {/* Explicit Prototype Floorplan Notice */}
+        <div
+          role="note"
+          className="p-3.5 border border-[var(--sc-border-hairline)] bg-[var(--sc-bg-paper)] text-xs text-[var(--sc-ink-secondary)] flex items-start gap-2.5"
+        >
+          <Info className="w-4 h-4 text-[var(--sc-ink-primary)] shrink-0 mt-0.5" />
+          <span>
+            Event and showtime details are loaded from PostgreSQL. The seating floorplan below remains a Milestone 1 UI prototype — live <code className="font-mono">ShowSeat</code> availability and atomic seat holds will be connected in Milestone 3.
           </span>
         </div>
 

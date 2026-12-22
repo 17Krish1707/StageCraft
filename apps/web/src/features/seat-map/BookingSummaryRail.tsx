@@ -1,6 +1,6 @@
 import { Accessibility, Armchair, Info, Trash2 } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
-import type { SeatNode } from '../../data/types';
+import type { SeatNode } from './types';
 import { formatINR } from '../../lib/format';
 
 interface BookingSummaryRailProps {

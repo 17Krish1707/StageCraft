@@ -1,13 +1,15 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowUpRight, Calendar, MapPin, Search, X } from 'lucide-react';
+import { AlertCircle, ArrowUpRight, Calendar, MapPin, RefreshCw, Search, X } from 'lucide-react';
 import { PageShell } from '../../components/layout/PageShell';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { EditorialImage } from '../../components/ui/EditorialImage';
-import { MOCK_EVENTS } from '../../data/mockEvents';
-import type { CityName, EventCategory, EventItem } from '../../data/types';
+import type { CityName, EventCategory } from './types';
+import { ApiClientError, isAbortError } from '../../lib/api';
+import { fetchPublicEvents } from '../../lib/eventsApi';
 import { formatEventDate, formatINR, formatShowTime } from '../../lib/format';
+import type { PaginationMeta, PublicEventDto } from '../../types/events';
 
 const CITIES: CityName[] = ['All Cities', 'Mumbai', 'Bengaluru', 'New Delhi', 'Kolkata'];
 const CATEGORIES: EventCategory[] = [
@@ -17,12 +19,16 @@ const CATEGORIES: EventCategory[] = [
   'Indie Live',
   'Talks & Essays',
 ];
+const PAGE_LIMIT = 12;
 
-function getPriceRangeLabel(event: EventItem): string {
-  const mins = event.showtimes.map((s) => s.minPriceMinor);
-  const maxs = event.showtimes.map((s) => s.maxPriceMinor);
-  const min = Math.min(...mins);
-  const max = Math.max(...maxs);
+function getPriceRangeLabel(event: PublicEventDto): string {
+  const priced = event.showtimes.filter(
+    (s): s is typeof s & { minPriceMinor: number; maxPriceMinor: number } =>
+      s.minPriceMinor !== null && s.maxPriceMinor !== null,
+  );
+  if (priced.length === 0) return 'Pricing TBA';
+  const min = Math.min(...priced.map((s) => s.minPriceMinor));
+  const max = Math.max(...priced.map((s) => s.maxPriceMinor));
   return min === max ? formatINR(min) : `${formatINR(min)} – ${formatINR(max)}`;
 }
 
@@ -30,30 +36,88 @@ export function DiscoveryPage() {
   const [selectedCity, setSelectedCity] = useState<CityName>('All Cities');
   const [selectedCategory, setSelectedCategory] = useState<EventCategory>('All');
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [page, setPage] = useState(1);
+  const [reloadKey, setReloadKey] = useState(0);
 
-  const filteredEvents = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return MOCK_EVENTS.filter((event) => {
-      const cityMatch = selectedCity === 'All Cities' || event.venue.city === selectedCity;
-      const categoryMatch = selectedCategory === 'All' || event.category === selectedCategory;
-      const queryMatch =
-        !q ||
-        event.title.toLowerCase().includes(q) ||
-        event.subtitle.toLowerCase().includes(q) ||
-        event.venue.name.toLowerCase().includes(q) ||
-        event.venue.city.toLowerCase().includes(q);
-      return cityMatch && categoryMatch && queryMatch;
-    });
-  }, [selectedCity, selectedCategory, searchQuery]);
+  const [events, setEvents] = useState<PublicEventDto[]>([]);
+  const [pagination, setPagination] = useState<PaginationMeta>({
+    page: 1,
+    limit: PAGE_LIMIT,
+    total: 0,
+    totalPages: 0,
+  });
+  const [loading, setLoading] = useState(true);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const featuredEvent = filteredEvents.find((e) => e.featured) ?? filteredEvents[0];
-  const secondaryEvents = filteredEvents.filter((e) => e.id !== featuredEvent?.id);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedQuery(searchQuery.trim());
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setErrorMessage(null);
+
+    fetchPublicEvents(
+      {
+        page,
+        limit: PAGE_LIMIT,
+        city: selectedCity === 'All Cities' ? undefined : selectedCity,
+        category: selectedCategory === 'All' ? undefined : selectedCategory,
+        q: debouncedQuery || undefined,
+      },
+      controller.signal,
+    )
+      .then((res) => {
+        setEvents(res.events);
+        setPagination(res.pagination);
+        setLoading(false);
+      })
+      .catch((err: unknown) => {
+        if (isAbortError(err)) return;
+        const msg =
+          err instanceof ApiClientError
+            ? err.message
+            : 'Unable to load performances right now. Please try again.';
+        setErrorMessage(msg);
+        setLoading(false);
+      });
+
+    return () => controller.abort();
+  }, [page, selectedCity, selectedCategory, debouncedQuery, reloadKey]);
+
+  const handleCityChange = (city: CityName) => {
+    setSelectedCity(city);
+    setPage(1);
+  };
+
+  const handleCategoryChange = (category: EventCategory) => {
+    setSelectedCategory(category);
+    setPage(1);
+  };
+
+  const handleSearchChange = (value: string) => {
+    setSearchQuery(value);
+    setPage(1);
+  };
 
   const resetFilters = () => {
     setSelectedCity('All Cities');
     setSelectedCategory('All');
     setSearchQuery('');
+    setDebouncedQuery('');
+    setPage(1);
   };
+
+  const hasActiveFilters =
+    selectedCity !== 'All Cities' || selectedCategory !== 'All' || debouncedQuery.length > 0;
+
+  const leadEvent = events[0];
+  const remainingEvents = events.slice(1);
 
   return (
     <PageShell activeCity={selectedCity === 'All Cities' ? 'India' : selectedCity}>
@@ -63,7 +127,7 @@ export function DiscoveryPage() {
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
             <div>
               <p className="text-[11px] font-mono uppercase tracking-[0.18em] text-[var(--sc-accent)] mb-2">
-                Winter Programme • December 2026
+                Live Programme
               </p>
               <h1 className="font-editorial text-4xl sm:text-5xl lg:text-6xl tracking-tight text-[var(--sc-ink-primary)] leading-[1.03]">
                 Live performances, curated for the room.
@@ -78,14 +142,14 @@ export function DiscoveryPage() {
                 <input
                   type="search"
                   value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search performance or venue..."
+                  onChange={(e) => handleSearchChange(e.target.value)}
+                  placeholder="Search performance, venue, or city..."
                   className="w-full pl-9 pr-8 py-2.5 text-sm bg-[var(--sc-bg-canvas)] border border-[var(--sc-border-hairline)] rounded-[var(--sc-radius-sm)] text-[var(--sc-ink-primary)] placeholder:text-[var(--sc-ink-muted)] focus:border-[var(--sc-border-strong)] focus:outline-none"
                 />
                 {searchQuery && (
                   <button
                     type="button"
-                    onClick={() => setSearchQuery('')}
+                    onClick={() => handleSearchChange('')}
                     aria-label="Clear search"
                     className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--sc-ink-muted)] hover:text-[var(--sc-ink-primary)] cursor-pointer"
                   >
@@ -98,7 +162,7 @@ export function DiscoveryPage() {
                 <span className="sr-only">Select city</span>
                 <select
                   value={selectedCity}
-                  onChange={(e) => setSelectedCity(e.target.value as CityName)}
+                  onChange={(e) => handleCityChange(e.target.value as CityName)}
                   className="w-full sm:w-44 px-3 py-2.5 text-sm bg-[var(--sc-bg-canvas)] border border-[var(--sc-border-hairline)] rounded-[var(--sc-radius-sm)] text-[var(--sc-ink-primary)] focus:border-[var(--sc-border-strong)] focus:outline-none cursor-pointer"
                 >
                   {CITIES.map((city) => (
@@ -124,7 +188,7 @@ export function DiscoveryPage() {
                   key={category}
                   role="tab"
                   aria-selected={active}
-                  onClick={() => setSelectedCategory(category)}
+                  onClick={() => handleCategoryChange(category)}
                   className={`px-3.5 py-1.5 text-xs font-medium whitespace-nowrap rounded-[var(--sc-radius-xs)] border transition-colors cursor-pointer ${
                     active
                       ? 'bg-[var(--sc-bg-ink)] text-[var(--sc-ink-inverse)] border-[var(--sc-bg-ink)]'
@@ -140,54 +204,81 @@ export function DiscoveryPage() {
       </section>
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-14">
-        {filteredEvents.length === 0 ? (
+        {loading ? (
+          <div className="space-y-10" aria-label="Loading performances">
+            <div className="grid grid-cols-1 lg:grid-cols-12 border border-[var(--sc-border-hairline)] bg-[var(--sc-bg-paper)]">
+              <div className="lg:col-span-7 min-h-[300px] sm:min-h-[380px] bg-[var(--sc-bg-subtle)] animate-pulse" />
+              <div className="lg:col-span-5 p-8 space-y-5">
+                <div className="h-4 w-28 bg-[var(--sc-bg-subtle)] animate-pulse" />
+                <div className="h-10 w-3/4 bg-[var(--sc-bg-subtle)] animate-pulse" />
+                <div className="h-20 w-full bg-[var(--sc-bg-subtle)] animate-pulse" />
+                <div className="h-11 w-48 bg-[var(--sc-bg-subtle)] animate-pulse mt-6" />
+              </div>
+            </div>
+          </div>
+        ) : errorMessage ? (
+          <div
+            role="alert"
+            className="border border-[var(--sc-accent)] bg-[var(--sc-bg-paper)] p-10 text-center max-w-xl mx-auto space-y-4"
+          >
+            <AlertCircle className="w-7 h-7 text-[var(--sc-accent)] mx-auto" />
+            <p className="font-editorial text-2xl text-[var(--sc-ink-primary)]">
+              Could not load programme
+            </p>
+            <p className="text-sm text-[var(--sc-ink-secondary)]">{errorMessage}</p>
+            <Button variant="secondary" onClick={() => setReloadKey((k) => k + 1)}>
+              <RefreshCw className="w-4 h-4" /> Retry
+            </Button>
+          </div>
+        ) : events.length === 0 ? (
           <div className="border border-[var(--sc-border-hairline)] bg-[var(--sc-bg-paper)] p-12 text-center max-w-xl mx-auto">
             <p className="font-editorial text-2xl text-[var(--sc-ink-primary)]">
-              No performances match your selection
+              {hasActiveFilters
+                ? 'No performances match your selection'
+                : 'No upcoming performances are published yet'}
             </p>
             <p className="mt-2 text-sm text-[var(--sc-ink-secondary)]">
-              Try clearing your search query or switching back to all cities and categories.
+              {hasActiveFilters
+                ? 'Try clearing your search query or switching back to all cities and categories.'
+                : 'Published events from organizers will appear here as soon as showtimes go live.'}
             </p>
-            <Button variant="secondary" className="mt-6" onClick={resetFilters}>
-              Reset Filters
-            </Button>
+            {hasActiveFilters && (
+              <Button variant="secondary" className="mt-6" onClick={resetFilters}>
+                Reset Filters
+              </Button>
+            )}
           </div>
         ) : (
           <div className="space-y-16">
-            {/* Featured Hero */}
-            {featuredEvent && (
-              <section aria-labelledby="featured-heading">
+            {/* Lead Editorial Position */}
+            {leadEvent && (
+              <section aria-labelledby="lead-event-heading">
                 <div className="grid grid-cols-1 lg:grid-cols-12 border border-[var(--sc-border-hairline)] bg-[var(--sc-bg-paper)]">
-                  <div className="lg:col-span-7 relative min-h-[300px] sm:min-h-[420px] overflow-hidden border-b lg:border-b-0 lg:border-r border-[var(--sc-border-hairline)]">
+                  <div className="lg:col-span-7 relative min-h-[280px] sm:min-h-[380px] overflow-hidden border-b lg:border-b-0 lg:border-r border-[var(--sc-border-hairline)]">
                     <EditorialImage
-                      src={featuredEvent.imageUrl}
-                      alt={featuredEvent.title}
-                      fallbackTone={featuredEvent.fallbackTone}
+                      alt={leadEvent.title}
                       className="w-full h-full absolute inset-0"
                     />
-                    <div className="absolute top-4 left-4">
-                      <Badge tone="outline">Featured Programme</Badge>
-                    </div>
                   </div>
 
                   <div className="lg:col-span-5 p-6 sm:p-10 flex flex-col justify-between gap-8">
                     <div>
                       <div className="flex items-center justify-between gap-3 mb-4">
-                        <Badge tone="accent">{featuredEvent.category}</Badge>
+                        <Badge tone="accent">{leadEvent.category}</Badge>
                         <span className="text-xs font-mono text-[var(--sc-ink-secondary)] tabular-nums">
-                          {getPriceRangeLabel(featuredEvent)}
+                          {getPriceRangeLabel(leadEvent)}
                         </span>
                       </div>
 
                       <h2
-                        id="featured-heading"
+                        id="lead-event-heading"
                         className="font-editorial text-3xl sm:text-4xl lg:text-[42px] leading-[1.08] text-[var(--sc-ink-primary)]"
                       >
-                        {featuredEvent.title}
+                        {leadEvent.title}
                       </h2>
 
-                      <p className="mt-4 text-sm sm:text-base text-[var(--sc-ink-secondary)] leading-relaxed">
-                        {featuredEvent.subtitle}
+                      <p className="mt-4 text-sm sm:text-base text-[var(--sc-ink-secondary)] leading-relaxed line-clamp-3">
+                        {leadEvent.description}
                       </p>
                     </div>
 
@@ -197,30 +288,38 @@ export function DiscoveryPage() {
                           <MapPin className="w-4 h-4 text-[var(--sc-accent)] shrink-0 mt-0.5" />
                           <div>
                             <p className="font-medium text-[var(--sc-ink-primary)]">
-                              {featuredEvent.venue.name}
+                              {leadEvent.venue.name}
                             </p>
-                            <p>{featuredEvent.venue.city}</p>
+                            <p>{leadEvent.venue.city}</p>
                           </div>
                         </div>
 
                         <div className="flex items-start gap-2">
                           <Calendar className="w-4 h-4 text-[var(--sc-ink-primary)] shrink-0 mt-0.5" />
                           <div>
-                            <p className="font-medium text-[var(--sc-ink-primary)]">
-                              {formatEventDate(featuredEvent.showtimes[0].startsAt)}
-                            </p>
-                            <p className="font-mono">
-                              {featuredEvent.showtimes.length} showtime
-                              {featuredEvent.showtimes.length > 1 ? 's' : ''}
-                            </p>
+                            {leadEvent.showtimes[0] ? (
+                              <>
+                                <p className="font-medium text-[var(--sc-ink-primary)]">
+                                  {formatEventDate(leadEvent.showtimes[0].startsAt)}
+                                </p>
+                                <p className="font-mono">
+                                  {leadEvent.showtimes.length} upcoming showtime
+                                  {leadEvent.showtimes.length > 1 ? 's' : ''}
+                                </p>
+                              </>
+                            ) : (
+                              <p className="font-mono text-[var(--sc-ink-muted)]">
+                                Showtimes TBA
+                              </p>
+                            )}
                           </div>
                         </div>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-3">
-                        <Link to={`/events/${featuredEvent.slug}`} className="flex-1 sm:flex-none">
+                        <Link to={`/events/${leadEvent.slug}`} className="flex-1 sm:flex-none">
                           <Button variant="accent" size="lg" className="w-full sm:w-auto">
-                            View Programme &amp; Seats
+                            View Programme &amp; Showtimes
                             <ArrowUpRight className="w-4 h-4" />
                           </Button>
                         </Link>
@@ -232,7 +331,7 @@ export function DiscoveryPage() {
             )}
 
             {/* Asymmetric Editorial Grid + Chronological Schedule */}
-            {secondaryEvents.length > 0 && (
+            {remainingEvents.length > 0 && (
               <section aria-labelledby="programme-heading" className="space-y-8">
                 <div className="flex items-baseline justify-between border-b border-[var(--sc-border-hairline)] pb-3">
                   <h2
@@ -242,13 +341,12 @@ export function DiscoveryPage() {
                     Upcoming in the Season
                   </h2>
                   <span className="text-xs font-mono text-[var(--sc-ink-muted)]">
-                    {secondaryEvents.length} listing{secondaryEvents.length > 1 ? 's' : ''}
+                    {pagination.total} published listing{pagination.total === 1 ? '' : 's'}
                   </span>
                 </div>
 
-                {/* Top Asymmetric Pair */}
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
-                  {secondaryEvents.slice(0, 2).map((event, idx) => (
+                  {remainingEvents.slice(0, 2).map((event, idx) => (
                     <article
                       key={event.id}
                       className={`${
@@ -258,13 +356,11 @@ export function DiscoveryPage() {
                       <div>
                         <Link
                           to={`/events/${event.slug}`}
-                          className="block relative h-60 sm:h-64 overflow-hidden border-b border-[var(--sc-border-hairline)]"
+                          className="block relative h-52 sm:h-60 overflow-hidden border-b border-[var(--sc-border-hairline)]"
                         >
                           <EditorialImage
-                            src={event.imageUrl}
                             alt={event.title}
-                            fallbackTone={event.fallbackTone}
-                            className="w-full h-full transition-transform duration-500 group-hover:scale-[1.02]"
+                            className="w-full h-full"
                           />
                         </Link>
 
@@ -272,7 +368,7 @@ export function DiscoveryPage() {
                           <div className="flex items-center justify-between gap-2 mb-3">
                             <Badge tone="subtle">{event.category}</Badge>
                             <span className="text-xs font-mono text-[var(--sc-ink-secondary)] tabular-nums">
-                              From {formatINR(event.showtimes[0].minPriceMinor)}
+                              {getPriceRangeLabel(event)}
                             </span>
                           </div>
                           <Link to={`/events/${event.slug}`}>
@@ -281,14 +377,15 @@ export function DiscoveryPage() {
                             </h3>
                           </Link>
                           <p className="mt-2 text-sm text-[var(--sc-ink-secondary)] line-clamp-2">
-                            {event.subtitle}
+                            {event.description}
                           </p>
                         </div>
                       </div>
 
                       <div className="px-6 py-4 border-t border-[var(--sc-border-hairline)] flex items-center justify-between text-xs text-[var(--sc-ink-secondary)]">
                         <span>
-                          {event.venue.name}, <strong className="text-[var(--sc-ink-primary)]">{event.venue.city}</strong>
+                          {event.venue.name},{' '}
+                          <strong className="text-[var(--sc-ink-primary)]">{event.venue.city}</strong>
                         </span>
                         <Link
                           to={`/events/${event.slug}`}
@@ -301,10 +398,9 @@ export function DiscoveryPage() {
                   ))}
                 </div>
 
-                {/* Structured Chronological Schedule Rows */}
-                {secondaryEvents.length > 2 && (
+                {remainingEvents.length > 2 && (
                   <div className="border border-[var(--sc-border-hairline)] bg-[var(--sc-bg-paper)] divide-y divide-[var(--sc-border-hairline)]">
-                    {secondaryEvents.slice(2).map((event) => {
+                    {remainingEvents.slice(2).map((event) => {
                       const nextShow = event.showtimes[0];
                       return (
                         <div
@@ -313,10 +409,16 @@ export function DiscoveryPage() {
                         >
                           <div className="flex items-start sm:items-center gap-5">
                             <div className="w-24 shrink-0 font-mono text-xs text-[var(--sc-ink-secondary)]">
-                              <p className="text-[var(--sc-ink-primary)] font-medium">
-                                {formatEventDate(nextShow.startsAt).split(',')[0]}
-                              </p>
-                              <p>{formatShowTime(nextShow.startsAt)}</p>
+                              {nextShow ? (
+                                <>
+                                  <p className="text-[var(--sc-ink-primary)] font-medium">
+                                    {formatEventDate(nextShow.startsAt).split(',')[0]}
+                                  </p>
+                                  <p>{formatShowTime(nextShow.startsAt)}</p>
+                                </>
+                              ) : (
+                                <p className="text-[var(--sc-ink-muted)]">TBA</p>
+                              )}
                             </div>
                             <div>
                               <div className="flex items-center gap-2 mb-1">
@@ -339,7 +441,7 @@ export function DiscoveryPage() {
                             </span>
                             <Link to={`/events/${event.slug}`}>
                               <Button variant="secondary" size="sm">
-                                Select Showtime
+                                View Event
                               </Button>
                             </Link>
                           </div>
@@ -349,6 +451,34 @@ export function DiscoveryPage() {
                   </div>
                 )}
               </section>
+            )}
+
+            {/* Pagination Controls */}
+            {pagination.totalPages > 1 && (
+              <nav
+                aria-label="Pagination"
+                className="flex items-center justify-between border-t border-[var(--sc-border-hairline)] pt-6"
+              >
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={pagination.page <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                >
+                  Previous
+                </Button>
+                <span className="text-xs font-mono text-[var(--sc-ink-secondary)] tabular-nums">
+                  Page {pagination.page} of {pagination.totalPages}
+                </span>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={pagination.page >= pagination.totalPages}
+                  onClick={() => setPage((p) => p + 1)}
+                >
+                  Next
+                </Button>
+              </nav>
             )}
           </div>
         )}
