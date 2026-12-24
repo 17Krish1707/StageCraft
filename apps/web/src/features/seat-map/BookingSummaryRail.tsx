@@ -1,4 +1,5 @@
 import { Accessibility, Armchair, CheckCircle2, Clock, Trash2 } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { Button } from '../../components/ui/Button';
 import { formatINR } from '../../lib/format';
 import type { HoldBookingDto } from '../../types/shows';
@@ -160,18 +161,21 @@ export function BookingSummaryRail({
         </div>
 
         {activeHold ? (
-          <div className="p-3.5 border border-[var(--sc-border-hairline)] bg-[var(--sc-bg-canvas)] text-xs text-[var(--sc-ink-secondary)] space-y-1.5">
-            <p className="font-semibold text-[var(--sc-ink-primary)] inline-flex items-center gap-1.5">
-              <CheckCircle2 className="w-4 h-4 text-[var(--sc-accent)]" />
-              Seats held in PostgreSQL
-            </p>
-            <p className="leading-relaxed">
-              Hold ID:{' '}
-              <code className="font-mono text-[var(--sc-ink-primary)]">
-                {activeHold.id.slice(0, 8)}…
-              </code>
-              . Payment checkout will be connected in the next milestone.
-            </p>
+          <div className="space-y-3">
+            <div className="p-3.5 border border-[var(--sc-border-hairline)] bg-[var(--sc-bg-canvas)] text-xs text-[var(--sc-ink-secondary)] space-y-1">
+              <p className="font-semibold text-[var(--sc-ink-primary)] inline-flex items-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4 text-[var(--sc-accent)]" />
+                Seats held in PostgreSQL
+              </p>
+              <p className="leading-relaxed">
+                Complete payment before the countdown expires to confirm your booking.
+              </p>
+            </div>
+            <Link to={`/bookings/${activeHold.id}/checkout`} className="block">
+              <Button variant="accent" size="lg" className="w-full">
+                Proceed to Payment
+              </Button>
+            </Link>
           </div>
         ) : (
           <Button
