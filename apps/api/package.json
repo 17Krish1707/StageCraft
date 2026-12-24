@@ -10,6 +10,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:realtime:redis": "node -e \"process.env.REQUIRE_REDIS='true'; import('node:child_process').then(({spawnSync})=>{const r=spawnSync('npx',['vitest','run','src/tests/realtime.test.ts'],{stdio:'inherit',shell:process.platform==='win32'});process.exit(r.status??1);})\"",
     "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate",
     "prisma:migrate": "prisma migrate dev",
@@ -21,6 +22,7 @@
   "dependencies": {
     "@prisma/adapter-pg": "^7.0.0",
     "@prisma/client": "^7.0.0",
+    "@socket.io/redis-adapter": "^8.3.0",
     "argon2": "^0.45.3",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
@@ -29,6 +31,8 @@
     "helmet": "^8.0.0",
     "jsonwebtoken": "^9.0.3",
     "pg": "^8.13.3",
+    "redis": "^6.4.0",
+    "socket.io": "^4.8.4",
     "zod": "^3.24.2"
   },
   "devDependencies": {
@@ -43,6 +47,7 @@
     "eslint": "^9.21.0",
     "globals": "^15.15.0",
     "prisma": "^7.0.0",
+    "socket.io-client": "^4.8.4",
     "supertest": "^7.3.2",
     "tsx": "^4.19.3",
     "typescript": "^5.7.3",

@@ -25,6 +25,13 @@ const envSchema = z.object({
   RAZORPAY_KEY_ID: z.string().trim().optional(),
   RAZORPAY_KEY_SECRET: z.string().trim().optional(),
   RAZORPAY_WEBHOOK_SECRET: z.string().trim().optional(),
+  // Optional Redis connection URL for Socket.IO Redis adapter (pub/sub).
+  // When omitted or unreachable, the API falls back to Socket.IO's local adapter.
+  REDIS_URL: z
+    .string()
+    .trim()
+    .optional()
+    .transform((val) => (val && val.length > 0 ? val : undefined)),
 });
 
 const parsed = envSchema.safeParse(process.env);
