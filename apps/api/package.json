@@ -14,7 +14,8 @@
     "prisma:validate": "prisma validate",
     "prisma:migrate": "prisma migrate dev",
     "db:smoke": "tsx src/scripts/db-smoke.ts",
-    "provision:organizer": "tsx src/scripts/provision-organizer.ts"
+    "provision:organizer": "tsx src/scripts/provision-organizer.ts",
+    "worker:refunds": "tsx src/workers/refund-worker.ts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.0.0",
