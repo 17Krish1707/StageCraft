@@ -1,11 +1,31 @@
-import { Link, NavLink } from 'react-router-dom';
-import { Compass, MapPin } from 'lucide-react';
+import { useState } from 'react';
+import { Link, NavLink, useLocation } from 'react-router-dom';
+import { Compass, LogOut, MapPin, User } from 'lucide-react';
+import { useAuth } from '../../features/auth/AuthContext';
 
 interface SiteHeaderProps {
   activeCity?: string;
 }
 
 export function SiteHeader({ activeCity }: SiteHeaderProps) {
+  const { user, isAuthenticated, isLoading, logout } = useAuth();
+  const location = useLocation();
+  const [loggingOut, setLoggingOut] = useState(false);
+
+  const handleLogout = async () => {
+    setLoggingOut(true);
+    try {
+      await logout();
+    } finally {
+      setLoggingOut(false);
+    }
+  };
+
+  const authLinkState =
+    location.pathname === '/login' || location.pathname === '/register'
+      ? location.state
+      : { from: `${location.pathname}${location.search}` };
+
   return (
     <header className="sticky top-0 z-30 bg-[var(--sc-bg-canvas)]/95 backdrop-blur-sm border-b border-[var(--sc-border-hairline)]">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
@@ -21,7 +41,7 @@ export function SiteHeader({ activeCity }: SiteHeaderProps) {
           </span>
         </Link>
 
-        <nav aria-label="Primary navigation" className="flex items-center gap-5 sm:gap-7 text-sm">
+        <nav aria-label="Primary navigation" className="flex items-center gap-4 sm:gap-6 text-sm">
           <NavLink
             to="/"
             className={({ isActive }) =>
@@ -33,7 +53,7 @@ export function SiteHeader({ activeCity }: SiteHeaderProps) {
             }
           >
             <Compass className="w-4 h-4" strokeWidth={1.75} />
-            <span>Programme</span>
+            <span className="hidden sm:inline">Programme</span>
           </NavLink>
 
           {activeCity && (
@@ -43,9 +63,46 @@ export function SiteHeader({ activeCity }: SiteHeaderProps) {
             </span>
           )}
 
-          <span className="text-[11px] font-mono uppercase tracking-wider px-2 py-0.5 border border-[var(--sc-border-hairline)] text-[var(--sc-ink-secondary)] rounded-[var(--sc-radius-xs)]">
+          <span className="hidden lg:inline-block text-[11px] font-mono uppercase tracking-wider px-2 py-0.5 border border-[var(--sc-border-hairline)] text-[var(--sc-ink-secondary)] rounded-[var(--sc-radius-xs)]">
             INR ₹
           </span>
+
+          {isLoading ? (
+            <span className="w-20 h-4 bg-[var(--sc-bg-subtle)] animate-pulse" aria-hidden="true" />
+          ) : isAuthenticated && user ? (
+            <div className="flex items-center gap-3 pl-2 border-l border-[var(--sc-border-hairline)]">
+              <span className="hidden sm:inline-flex items-center gap-1.5 text-xs font-mono text-[var(--sc-ink-primary)]">
+                <User className="w-3.5 h-3.5 text-[var(--sc-accent)]" />
+                <span>{user.name}</span>
+              </span>
+              <button
+                type="button"
+                onClick={handleLogout}
+                disabled={loggingOut}
+                className="inline-flex items-center gap-1 text-xs font-mono uppercase tracking-wider text-[var(--sc-ink-secondary)] hover:text-[var(--sc-accent)] cursor-pointer disabled:opacity-50"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>{loggingOut ? 'Signing out…' : 'Sign out'}</span>
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-3 pl-2 border-l border-[var(--sc-border-hairline)]">
+              <Link
+                to="/login"
+                state={authLinkState}
+                className="text-xs font-mono uppercase tracking-wider text-[var(--sc-ink-secondary)] hover:text-[var(--sc-ink-primary)]"
+              >
+                Sign in
+              </Link>
+              <Link
+                to="/register"
+                state={authLinkState}
+                className="hidden sm:inline-block text-xs font-mono uppercase tracking-wider px-2.5 py-1 border border-[var(--sc-ink-primary)] text-[var(--sc-ink-primary)] hover:bg-[var(--sc-ink-primary)] hover:text-[var(--sc-bg-paper)] transition-colors"
+              >
+                Register
+              </Link>
+            </div>
+          )}
         </nav>
       </div>
     </header>
