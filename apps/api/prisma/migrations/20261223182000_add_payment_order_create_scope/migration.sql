@@ -1,0 +1,2 @@
+-- AlterEnum
+ALTER TYPE "IdempotencyScope" ADD VALUE 'PAYMENT_ORDER_CREATE';

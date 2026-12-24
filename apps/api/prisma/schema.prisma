@@ -38,14 +38,41 @@ enum BookingStatus {
   CANCELLED
 }
 
-enum PaymentStatus {
-  SUCCEEDED
+enum PaymentProvider {
+  RAZORPAY
+}
+
+enum PaymentOrderStatus {
+  CREATING_ORDER
+  ORDER_CREATED
+  ORDER_CREATION_UNCERTAIN
   FAILED
+}
+
+enum PaymentTransactionStatus {
+  AUTHORIZED
+  CAPTURED
+  FAILED
+}
+
+enum WebhookProcessingStatus {
+  PROCESSED
+  IGNORED
+  REQUIRES_RECONCILIATION
+}
+
+enum RefundStatus {
+  PENDING
+  PROCESSING
+  PROCESSED
+  FAILED
+  UNCERTAIN
 }
 
 enum IdempotencyScope {
   HOLD_CREATE
   BOOKING_CONFIRM
+  PAYMENT_ORDER_CREATE
 }
 
 model User {
@@ -215,17 +242,82 @@ model BookingItem {
 }
 
 model PaymentAttempt {
-  id               String        @id @default(uuid()) @db.Uuid
-  bookingId        String        @map("booking_id") @db.Uuid
-  idempotencyKey   String        @map("idempotency_key")
-  status           PaymentStatus
-  simulatedOutcome String        @map("simulated_outcome")
-  createdAt        DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  id                 String             @id @default(uuid()) @db.Uuid
+  bookingId          String             @map("booking_id") @db.Uuid
+  provider           PaymentProvider    @default(RAZORPAY)
+  idempotencyKey     String             @map("idempotency_key")
+  providerOrderId    String?            @unique @map("provider_order_id")
+  amountMinor        Int                @map("amount_minor")
+  currencyCode       String             @default("INR") @map("currency_code") @db.VarChar(3)
+  status             PaymentOrderStatus @default(CREATING_ORDER)
+  failureCode        String?            @map("failure_code")
+  failureDescription String?            @map("failure_description")
+  createdAt          DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  booking      Booking              @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  transactions PaymentTransaction[]
 
-  @@index([bookingId])
+  @@unique([bookingId, idempotencyKey])
+  @@index([bookingId, status])
   @@map("payment_attempts")
+}
+
+model PaymentTransaction {
+  id                 String                   @id @default(uuid()) @db.Uuid
+  paymentAttemptId   String                   @map("payment_attempt_id") @db.Uuid
+  providerPaymentId  String                   @unique @map("provider_payment_id")
+  amountMinor        Int                      @map("amount_minor")
+  currencyCode       String                   @default("INR") @map("currency_code") @db.VarChar(3)
+  status             PaymentTransactionStatus
+  failureCode        String?                  @map("failure_code")
+  failureDescription String?                  @map("failure_description")
+  capturedAt         DateTime?                @map("captured_at") @db.Timestamptz(6)
+  createdAt          DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  paymentAttempt PaymentAttempt @relation(fields: [paymentAttemptId], references: [id], onDelete: Restrict)
+  refunds        Refund[]
+
+  @@index([paymentAttemptId, status])
+  @@map("payment_transactions")
+}
+
+model PaymentWebhookEvent {
+  id              String                  @id @default(uuid()) @db.Uuid
+  providerEventId String                  @unique @map("provider_event_id")
+  eventType       String                  @map("event_type")
+  payloadHash     String                  @map("payload_hash")
+  status          WebhookProcessingStatus
+  processingError String?                 @map("processing_error")
+  receivedAt      DateTime                @default(now()) @map("received_at") @db.Timestamptz(6)
+  processedAt     DateTime?               @map("processed_at") @db.Timestamptz(6)
+
+  @@index([eventType, status])
+  @@map("payment_webhook_events")
+}
+
+model Refund {
+  id                   String       @id @default(uuid()) @db.Uuid
+  paymentTransactionId String       @map("payment_transaction_id") @db.Uuid
+  providerRefundId     String?      @unique @map("provider_refund_id")
+  idempotencyKey       String       @unique @map("idempotency_key")
+  amountMinor          Int          @map("amount_minor")
+  currencyCode         String       @default("INR") @map("currency_code") @db.VarChar(3)
+  reason               String
+  status               RefundStatus @default(PENDING)
+  failureMessage       String?      @map("failure_message")
+  attemptCount         Int          @default(0) @map("attempt_count")
+  nextRetryAt          DateTime?    @map("next_retry_at") @db.Timestamptz(6)
+  createdAt            DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+  processedAt          DateTime?    @map("processed_at") @db.Timestamptz(6)
+
+  paymentTransaction PaymentTransaction @relation(fields: [paymentTransactionId], references: [id], onDelete: Restrict)
+
+  @@index([paymentTransactionId, status])
+  @@index([status, nextRetryAt, updatedAt])
+  @@map("refunds")
 }
 
 model IdempotencyKey {

@@ -20,6 +20,11 @@ const envSchema = z.object({
     ),
   JWT_ACCESS_EXPIRES_IN: z.string().default('15m'),
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().positive().max(90).default(7),
+  // Optional at startup so non-payment routes/tests work without Razorpay credentials.
+  // Validated lazily when payment functionality actually runs.
+  RAZORPAY_KEY_ID: z.string().trim().optional(),
+  RAZORPAY_KEY_SECRET: z.string().trim().optional(),
+  RAZORPAY_WEBHOOK_SECRET: z.string().trim().optional(),
 });
 
 const parsed = envSchema.safeParse(process.env);
