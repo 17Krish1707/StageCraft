@@ -1,24 +1,25 @@
-export type SeatInventoryStatus = 'AVAILABLE' | 'HELD_BY_OTHERS' | 'BOOKED';
+import type { EffectiveSeatStatus } from '../../types/shows';
+
+export type SeatInventoryStatus = EffectiveSeatStatus;
 
 export interface SeatSectionMeta {
-  id: string;
   name: string;
-  tierLabel: string;
-  priceMinor: number;
-  currencyCode: 'INR';
+  minY: number;
+  minPriceMinor: number;
+  maxPriceMinor: number;
+  currencyCode: string;
 }
 
 export interface SeatNode {
   id: string;
-  sectionId: string;
+  showSeatId: string;
   sectionName: string;
   rowLabel: string;
-  seatNumber: number;
-  label: string;
+  seatNumber: string;
   x: number;
   y: number;
   priceMinor: number;
-  currencyCode: 'INR';
+  currencyCode: string;
   status: SeatInventoryStatus;
   isAccessible: boolean;
 }
@@ -28,6 +29,8 @@ export interface ShowSeatMapData {
   stageLabel: string;
   viewBoxWidth: number;
   viewBoxHeight: number;
+  minSeatX: number;
+  maxSeatX: number;
   sections: SeatSectionMeta[];
   seats: SeatNode[];
 }

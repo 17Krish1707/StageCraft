@@ -6,6 +6,7 @@ import { formatINR } from '../../lib/format';
 interface SeatMapCanvasProps {
   seatMap: ShowSeatMapData;
   selectedSeatIds: string[];
+  heldByMeSeatIds?: string[];
   onToggleSeat: (seat: SeatNode) => void;
 }
 
@@ -48,6 +49,7 @@ function findNextSeat(
 export function SeatMapCanvas({
   seatMap,
   selectedSeatIds,
+  heldByMeSeatIds = [],
   onToggleSeat,
 }: SeatMapCanvasProps) {
   const [zoom, setZoom] = useState(1);
@@ -91,15 +93,20 @@ export function SeatMapCanvas({
     }
   };
 
-  // Group unique row labels with their Y positions for architectural row markers
+  // Group unique row labels per section+row with their Y positions for architectural row markers
   const rowMarkers = Array.from(
     seatMap.seats.reduce((map, seat) => {
-      if (!map.has(seat.rowLabel)) {
-        map.set(seat.rowLabel, seat.y);
+      const key = `${seat.sectionName}-${seat.rowLabel}-${seat.y}`;
+      if (!map.has(key)) {
+        map.set(key, { rowLabel: seat.rowLabel, y: seat.y });
       }
       return map;
-    }, new Map<string, number>()),
-  );
+    }, new Map<string, { rowLabel: string; y: number }>()),
+  ).map(([, value]) => value);
+
+  const stageCenterX = seatMap.viewBoxWidth / 2;
+  const leftLabelX = Math.max(18, seatMap.minSeatX - 38);
+  const rightLabelX = Math.min(seatMap.viewBoxWidth - 18, seatMap.maxSeatX + 38);
 
   return (
     <div className="border border-[var(--sc-border-hairline)] bg-[var(--sc-bg-paper)] flex flex-col">
@@ -120,7 +127,11 @@ export function SeatMapCanvas({
               <span className="uppercase tracking-wider font-mono text-[10px] text-[var(--sc-ink-secondary)]">
                 {selectedSeatIds.includes(inspectedSeat.id)
                   ? 'Selected by you'
-                  : inspectedSeat.status.replace(/_/g, ' ')}
+                  : heldByMeSeatIds.includes(inspectedSeat.id)
+                    ? 'Held by you'
+                    : inspectedSeat.status === 'HELD'
+                      ? 'Held'
+                      : inspectedSeat.status}
               </span>
               {inspectedSeat.isAccessible && (
                 <span className="inline-flex items-center gap-1 text-[11px] text-[var(--sc-seat-accessible)] font-medium">
@@ -200,13 +211,13 @@ export function SeatMapCanvas({
 
             {/* Stage Orientation Banner */}
             <path
-              d="M 140 52 Q 360 18 580 52"
+              d={`M ${Math.max(40, stageCenterX - 220)} 52 Q ${stageCenterX} 18 ${Math.min(seatMap.viewBoxWidth - 40, stageCenterX + 220)} 52`}
               fill="none"
               stroke="#141413"
               strokeWidth="2"
             />
             <rect
-              x="210"
+              x={stageCenterX - 150}
               y="28"
               width="300"
               height="28"
@@ -214,7 +225,7 @@ export function SeatMapCanvas({
               fill="#141413"
             />
             <text
-              x="360"
+              x={stageCenterX}
               y="46"
               textAnchor="middle"
               fill="#FAF8F5"
@@ -225,68 +236,33 @@ export function SeatMapCanvas({
               {seatMap.stageLabel}
             </text>
 
-            {/* Center Aisle Guide */}
-            <line
-              x1="362"
-              y1="95"
-              x2="362"
-              y2="525"
-              stroke="#E6E1D8"
-              strokeWidth="1"
-              strokeDasharray="4 4"
-            />
-            <text
-              x="362"
-              y="542"
-              textAnchor="middle"
-              fill="#8A857C"
-              fontSize="9"
-              fontFamily="JetBrains Mono, monospace"
-              letterSpacing="1.5"
-            >
-              CENTER AISLE
-            </text>
-
-            {/* Section Labels */}
-            <text
-              x="362"
-              y="104"
-              textAnchor="middle"
-              fill="#5C5953"
-              fontSize="10"
-              fontFamily="JetBrains Mono, monospace"
-              letterSpacing="1.4"
-            >
-              ORCHESTRA FRONT • {formatINR(seatMap.sections[0].priceMinor)}
-            </text>
-            <text
-              x="362"
-              y="264"
-              textAnchor="middle"
-              fill="#5C5953"
-              fontSize="10"
-              fontFamily="JetBrains Mono, monospace"
-              letterSpacing="1.4"
-            >
-              DRESS CIRCLE • {formatINR(seatMap.sections[1].priceMinor)}
-            </text>
-            <text
-              x="362"
-              y="424"
-              textAnchor="middle"
-              fill="#5C5953"
-              fontSize="10"
-              fontFamily="JetBrains Mono, monospace"
-              letterSpacing="1.4"
-            >
-              UPPER BALCONY • {formatINR(seatMap.sections[2].priceMinor)}
-            </text>
+            {/* Dynamic Section Labels from PostgreSQL */}
+            {seatMap.sections.map((section) => {
+              const priceLabel =
+                section.minPriceMinor === section.maxPriceMinor
+                  ? formatINR(section.minPriceMinor)
+                  : `${formatINR(section.minPriceMinor)} – ${formatINR(section.maxPriceMinor)}`;
+              return (
+                <text
+                  key={section.name}
+                  x={stageCenterX}
+                  y={Math.max(76, section.minY - 26)}
+                  textAnchor="middle"
+                  fill="#5C5953"
+                  fontSize="10"
+                  fontFamily="JetBrains Mono, monospace"
+                  letterSpacing="1.4"
+                >
+                  {section.name.toUpperCase()} • {priceLabel}
+                </text>
+              );
+            })}
 
             {/* Row Labels (Left & Right) */}
-            {rowMarkers.map(([rowLabel, y]) => (
-              <g key={rowLabel}>
+            {rowMarkers.map(({ rowLabel, y }, idx) => (
+              <g key={`${rowLabel}-${y}-${idx}`}>
                 <text
-                  x="30"
+                  x={leftLabelX}
                   y={y + 4}
                   textAnchor="middle"
                   fill="#8A857C"
@@ -297,7 +273,7 @@ export function SeatMapCanvas({
                   {rowLabel}
                 </text>
                 <text
-                  x="690"
+                  x={rightLabelX}
                   y={y + 4}
                   textAnchor="middle"
                   fill="#8A857C"
@@ -313,16 +289,17 @@ export function SeatMapCanvas({
             {/* Seat Nodes */}
             {seatMap.seats.map((seat) => {
               const isSelected = selectedSeatIds.includes(seat.id);
-              const isInteractive = seat.status === 'AVAILABLE';
+              const isHeldByMe = heldByMeSeatIds.includes(seat.id);
+              const isInteractive = seat.status === 'AVAILABLE' && !isHeldByMe;
 
               let fill = '#FFFFFF';
               let stroke = '#141413';
               let strokeWidth = 1.5;
 
-              if (isSelected) {
+              if (isSelected || isHeldByMe) {
                 fill = '#D9381E';
                 stroke = '#D9381E';
-              } else if (seat.status === 'HELD_BY_OTHERS') {
+              } else if (seat.status === 'HELD') {
                 fill = 'url(#held-hatch)';
                 stroke = '#9C8A66';
                 strokeWidth = 1.25;
@@ -334,11 +311,13 @@ export function SeatMapCanvas({
 
               const statusText = isSelected
                 ? 'Selected by you'
-                : seat.status === 'AVAILABLE'
-                  ? 'Available'
-                  : seat.status === 'HELD_BY_OTHERS'
-                    ? 'Held by another guest'
-                    : 'Booked';
+                : isHeldByMe
+                  ? 'Held by you'
+                  : seat.status === 'AVAILABLE'
+                    ? 'Available'
+                    : seat.status === 'HELD'
+                      ? 'Held'
+                      : 'Booked';
 
               const ariaLabel = `${seat.sectionName}, Row ${seat.rowLabel}, Seat ${seat.seatNumber}, ${formatINR(seat.priceMinor)}, ${statusText}${seat.isAccessible ? ', Accessible seating' : ''}`;
 
@@ -352,7 +331,7 @@ export function SeatMapCanvas({
                   role="button"
                   tabIndex={seat.id === activeFocusId ? 0 : -1}
                   aria-label={ariaLabel}
-                  aria-pressed={isSelected}
+                  aria-pressed={isSelected || isHeldByMe}
                   aria-disabled={!isInteractive}
                   onClick={() => {
                     setFocusedSeatId(seat.id);
@@ -378,7 +357,7 @@ export function SeatMapCanvas({
                   />
 
                   {/* Seat Number or Status Glyph */}
-                  {isSelected ? (
+                  {isSelected || isHeldByMe ? (
                     <text
                       x="0"
                       y="4"
@@ -406,7 +385,7 @@ export function SeatMapCanvas({
                       x="0"
                       y="3.5"
                       textAnchor="middle"
-                      fill={seat.status === 'HELD_BY_OTHERS' ? '#5C5953' : '#141413'}
+                      fill={seat.status === 'HELD' ? '#5C5953' : '#141413'}
                       fontSize="9"
                       fontFamily="JetBrains Mono, monospace"
                       fontWeight="500"

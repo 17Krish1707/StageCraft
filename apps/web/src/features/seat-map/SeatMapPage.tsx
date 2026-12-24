@@ -1,24 +1,38 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { AlertCircle, ArrowLeft, Calendar, Info, MapPin, RefreshCw } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { AlertCircle, ArrowLeft, Calendar, MapPin, RefreshCw } from 'lucide-react';
 import { PageShell } from '../../components/layout/PageShell';
 import { Button } from '../../components/ui/Button';
-import { getMockSeatMap } from './prototype/mockSeatLayout';
-import type { SeatNode } from './types';
 import { ApiClientError, isAbortError } from '../../lib/api';
 import { fetchPublicEventBySlug } from '../../lib/eventsApi';
 import { formatEventDate, formatShowTime } from '../../lib/format';
+import { createSeatHoldApi, fetchShowSeatsApi, generateHoldIdempotencyKey } from '../../lib/showsApi';
 import type { PublicEventDto } from '../../types/events';
+import type { HoldBookingDto, PublicShowSeatsResponse } from '../../types/shows';
+import { useAuth } from '../auth/AuthContext';
 import { BookingSummaryRail } from './BookingSummaryRail';
 import { SeatLegend } from './SeatLegend';
 import { SeatMapCanvas } from './SeatMapCanvas';
-
-const MAX_SEATS_PER_SELECTION = 6;
+import {
+  computeRemainingMs,
+  createShowtimeRequestTracker,
+  isDefinitiveHoldRejection,
+  mapShowSeatsToMapData,
+  MAX_SEATS_PER_HOLD,
+  resolvePendingHoldAttempt,
+  toggleSeatSelection,
+  type PendingHoldAttempt,
+} from './seatMapUtils';
+import type { SeatNode } from './types';
 
 export function SeatMapPage() {
   const { slug, showId } = useParams<{ slug: string; showId: string }>();
+  const { user, isAuthenticated } = useAuth();
+  const navigate = useNavigate();
+  const location = useLocation();
 
   const [event, setEvent] = useState<PublicEventDto | null>(null);
+  const [seatsResponse, setSeatsResponse] = useState<PublicShowSeatsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -26,27 +40,104 @@ export function SeatMapPage() {
 
   const [selectedSeatIds, setSelectedSeatIds] = useState<string[]>([]);
   const [limitWarning, setLimitWarning] = useState(false);
-  const [prototypeNoticeVisible, setPrototypeNoticeVisible] = useState(false);
+  const [holdError, setHoldError] = useState<string | null>(null);
+  const [isHoldAmbiguous, setIsHoldAmbiguous] = useState(false);
+  const [isSubmittingHold, setIsSubmittingHold] = useState(false);
+  const [activeHold, setActiveHold] = useState<HoldBookingDto | null>(null);
+  const [remainingMs, setRemainingMs] = useState(0);
 
+  // Ref guard prevents duplicate concurrent submissions even on rapid double-clicks.
+  const submittingHoldRef = useRef(false);
+  // Retains { showId, sortedSeatIds, signature, idempotencyKey } across ambiguous retries.
+  const pendingHoldRef = useRef<PendingHoldAttempt | null>(null);
+  // Tracks active showtime epoch & hold request ID to ignore stale async responses.
+  const requestTrackerRef = useRef(createShowtimeRequestTracker());
+
+  // Invalidate prior showtime requests and reset showtime-specific UI state when showId changes.
   useEffect(() => {
-    if (!slug) {
+    const tracker = requestTrackerRef.current;
+    tracker.enterShowtime(showId);
+    pendingHoldRef.current = null;
+    submittingHoldRef.current = false;
+    setIsSubmittingHold(false);
+    setIsHoldAmbiguous(false);
+    setSelectedSeatIds([]);
+    setActiveHold(null);
+    setRemainingMs(0);
+    setHoldError(null);
+    setLimitWarning(false);
+    setSeatsResponse(null);
+
+    return () => {
+      tracker.enterShowtime(undefined);
+      pendingHoldRef.current = null;
+      submittingHoldRef.current = false;
+    };
+  }, [showId]);
+
+  const refreshSeatAvailability = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!showId) return;
+      const refreshToken = requestTrackerRef.current.captureRefreshToken();
+      try {
+        const latestSeats = await fetchShowSeatsApi(showId, signal);
+        if (!requestTrackerRef.current.isLatestRefresh(refreshToken)) {
+          return;
+        }
+        setSeatsResponse(latestSeats);
+        // While an ambiguous hold outcome is pending retry, preserve selectedSeatIds
+        // so the customer can safely retry the exact same request.
+        if (!pendingHoldRef.current) {
+          const availableSet = new Set(
+            latestSeats.seats.filter((s) => s.status === 'AVAILABLE').map((s) => s.seatId),
+          );
+          setSelectedSeatIds((prev) => prev.filter((id) => availableSet.has(id)));
+        }
+      } catch (err: unknown) {
+        if (isAbortError(err)) return;
+        if (!requestTrackerRef.current.isLatestRefresh(refreshToken)) {
+          return;
+        }
+        if (err instanceof ApiClientError && err.status === 404) {
+          setNotFound(true);
+        }
+      }
+    },
+    [showId],
+  );
+
+  // Initial load of event metadata + live PostgreSQL seat availability.
+  useEffect(() => {
+    if (!slug || !showId) {
       setNotFound(true);
       setLoading(false);
       return;
     }
 
     const controller = new AbortController();
+    // Separate guards: event details & initial load use showtime scope;
+    // seat availability additionally requires being the latest refresh.
+    const loadToken = requestTrackerRef.current.captureShowtimeToken();
+    const initialSeatsToken = requestTrackerRef.current.captureRefreshToken();
     setLoading(true);
     setNotFound(false);
     setErrorMessage(null);
 
-    fetchPublicEventBySlug(slug, controller.signal)
-      .then((res) => {
-        setEvent(res.event);
+    Promise.all([
+      fetchPublicEventBySlug(slug, controller.signal),
+      fetchShowSeatsApi(showId, controller.signal),
+    ])
+      .then(([eventRes, seatsRes]) => {
+        if (!requestTrackerRef.current.isCurrentShowtime(loadToken)) return;
+        setEvent(eventRes.event);
+        if (requestTrackerRef.current.isLatestRefresh(initialSeatsToken)) {
+          setSeatsResponse(seatsRes);
+        }
         setLoading(false);
       })
       .catch((err: unknown) => {
         if (isAbortError(err)) return;
+        if (!requestTrackerRef.current.isCurrentShowtime(loadToken)) return;
         if (err instanceof ApiClientError && err.status === 404) {
           setNotFound(true);
           setLoading(false);
@@ -55,19 +146,59 @@ export function SeatMapPage() {
         const msg =
           err instanceof ApiClientError
             ? err.message
-            : 'Unable to load showtime details right now.';
+            : 'Unable to load live seat availability right now.';
         setErrorMessage(msg);
         setLoading(false);
       });
 
     return () => controller.abort();
-  }, [slug, reloadKey]);
+  }, [slug, showId, reloadKey]);
+
+  // Refresh availability when the user returns to this browser tab.
+  useEffect(() => {
+    if (!showId || loading || notFound) return;
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshSeatAvailability();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }, [showId, loading, notFound, refreshSeatAvailability]);
+
+  // Absolute-timestamp countdown for active hold (safe against background-tab throttling).
+  useEffect(() => {
+    if (!activeHold) {
+      setRemainingMs(0);
+      return;
+    }
+
+    const expiresAt = activeHold.expiresAt;
+    const updateCountdown = () => {
+      const nextRemaining = computeRemainingMs(expiresAt);
+      setRemainingMs(nextRemaining);
+      if (nextRemaining <= 0) {
+        setActiveHold(null);
+        setHoldError('Your seat hold expired. Availability has been refreshed.');
+        void refreshSeatAvailability();
+      }
+    };
+
+    updateCountdown();
+    const interval = window.setInterval(updateCountdown, 1000);
+    document.addEventListener('visibilitychange', updateCountdown);
+
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', updateCountdown);
+    };
+  }, [activeHold, refreshSeatAvailability]);
 
   const showtime = event?.showtimes.find((s) => s.id === showId) ?? null;
 
   const seatMap = useMemo(
-    () => (showtime ? getMockSeatMap(showtime.id) : null),
-    [showtime],
+    () => (seatsResponse ? mapShowSeatsToMapData(seatsResponse) : null),
+    [seatsResponse],
   );
 
   if (loading) {
@@ -112,36 +243,133 @@ export function SeatMapPage() {
     );
   }
 
+  const heldByMeSeatIds = activeHold ? activeHold.items.map((item) => item.seatId) : [];
   const selectedSeats = seatMap.seats.filter((s) => selectedSeatIds.includes(s.id));
+  const heldSeats = seatMap.seats.filter((s) => heldByMeSeatIds.includes(s.id));
 
   const handleToggleSeat = (seat: SeatNode) => {
-    if (seat.status !== 'AVAILABLE') return;
-
-    setPrototypeNoticeVisible(false);
-    setSelectedSeatIds((prev) => {
-      if (prev.includes(seat.id)) {
-        setLimitWarning(false);
-        return prev.filter((id) => id !== seat.id);
-      }
-      if (prev.length >= MAX_SEATS_PER_SELECTION) {
-        setLimitWarning(true);
-        return prev;
-      }
-      setLimitWarning(false);
-      return [...prev, seat.id];
-    });
+    if (activeHold || isSubmittingHold || isHoldAmbiguous) return;
+    setHoldError(null);
+    const { nextSelectedIds, limitReached } = toggleSeatSelection(
+      selectedSeatIds,
+      seat,
+      MAX_SEATS_PER_HOLD,
+    );
+    setSelectedSeatIds(nextSelectedIds);
+    setLimitWarning(limitReached);
   };
 
   const handleRemoveSeat = (seatId: string) => {
+    if (activeHold || isSubmittingHold || isHoldAmbiguous) return;
     setLimitWarning(false);
-    setPrototypeNoticeVisible(false);
+    setHoldError(null);
     setSelectedSeatIds((prev) => prev.filter((id) => id !== seatId));
   };
 
   const handleClearAll = () => {
+    if (activeHold || isSubmittingHold || isHoldAmbiguous) return;
     setLimitWarning(false);
-    setPrototypeNoticeVisible(false);
+    setHoldError(null);
     setSelectedSeatIds([]);
+  };
+
+  const handleHoldClick = async () => {
+    if (!isAuthenticated || user?.role !== 'CUSTOMER') {
+      navigate('/login', {
+        state: { from: `${location.pathname}${location.search}` },
+      });
+      return;
+    }
+
+    if (selectedSeatIds.length === 0 || submittingHoldRef.current || activeHold) {
+      return;
+    }
+
+    // Preserve the exact same key and sorted seatIds if retrying an ambiguous attempt.
+    const attempt =
+      pendingHoldRef.current && isHoldAmbiguous
+        ? pendingHoldRef.current
+        : resolvePendingHoldAttempt(
+            pendingHoldRef.current,
+            showtime.id,
+            selectedSeatIds,
+            generateHoldIdempotencyKey,
+          );
+    pendingHoldRef.current = attempt;
+
+    const holdToken = requestTrackerRef.current.beginHoldRequest();
+    submittingHoldRef.current = true;
+    setIsSubmittingHold(true);
+    setHoldError(null);
+    setLimitWarning(false);
+
+    try {
+      const response = await createSeatHoldApi({
+        showId: attempt.showId,
+        seatIds: attempt.sortedSeatIds,
+        idempotencyKey: attempt.idempotencyKey,
+      });
+
+      // Ignore stale response if user navigated to another showtime while in flight.
+      if (!requestTrackerRef.current.isActiveHoldRequest(holdToken)) {
+        return;
+      }
+
+      // Resolved cleanly: clear pending key and restore normal state.
+      pendingHoldRef.current = null;
+      setIsHoldAmbiguous(false);
+      setActiveHold(response.booking);
+      setRemainingMs(computeRemainingMs(response.booking.expiresAt));
+      setSelectedSeatIds([]);
+      await refreshSeatAvailability();
+    } catch (err: unknown) {
+      // Ignore stale error if user navigated to another showtime while in flight.
+      if (!requestTrackerRef.current.isActiveHoldRequest(holdToken)) {
+        return;
+      }
+
+      if (err instanceof ApiClientError && err.status === 401) {
+        navigate('/login', {
+          state: { from: `${location.pathname}${location.search}` },
+        });
+        return;
+      }
+
+      if (isDefinitiveHoldRejection(err)) {
+        const apiErr = err as ApiClientError;
+        pendingHoldRef.current = null;
+        setIsHoldAmbiguous(false);
+
+        if (apiErr.code === 'SHOWTIME_NOT_FOUND') {
+          setNotFound(true);
+          return;
+        }
+        if (apiErr.code === 'SEATS_UNAVAILABLE' || apiErr.code === 'SEATS_NOT_IN_SHOWTIME') {
+          setHoldError(
+            'One or more selected seats were just taken. Availability has been refreshed.',
+          );
+          await refreshSeatAvailability();
+          return;
+        }
+        setHoldError(apiErr.message);
+        return;
+      }
+
+      // Ambiguous outcome (network failure, timeout/abort, 5xx, IDEMPOTENCY_KEY_IN_PROGRESS):
+      // keep pendingHoldRef so the retry sends the exact same Idempotency-Key & payload.
+      setIsHoldAmbiguous(true);
+      setHoldError(
+        err instanceof ApiClientError && err.code === 'IDEMPOTENCY_KEY_IN_PROGRESS'
+          ? 'Your previous hold request is still finishing. Click Retry Hold to safely check its status.'
+          : "We couldn't confirm whether your hold succeeded. Click Retry Hold to safely retry the same seats.",
+      );
+    } finally {
+      // Only the request that still owns the active showtime's submission state may unlock it.
+      if (requestTrackerRef.current.finishHoldRequest(holdToken)) {
+        submittingHoldRef.current = false;
+        setIsSubmittingHold(false);
+      }
+    }
   };
 
   return (
@@ -171,21 +399,26 @@ export function SeatMapPage() {
             </div>
           </div>
 
-          <span className="text-[11px] font-mono uppercase tracking-wider px-3 py-1.5 bg-[var(--sc-bg-subtle)] border border-[var(--sc-border-hairline)] text-[var(--sc-ink-secondary)] self-start md:self-auto">
-            Seat Map: UI Prototype Only
-          </span>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => void refreshSeatAvailability()}
+            className="self-start md:self-auto"
+          >
+            <RefreshCw className="w-3.5 h-3.5" /> Refresh seats
+          </Button>
         </div>
 
-        {/* Explicit Prototype Floorplan Notice */}
-        <div
-          role="note"
-          className="p-3.5 border border-[var(--sc-border-hairline)] bg-[var(--sc-bg-paper)] text-xs text-[var(--sc-ink-secondary)] flex items-start gap-2.5"
-        >
-          <Info className="w-4 h-4 text-[var(--sc-ink-primary)] shrink-0 mt-0.5" />
-          <span>
-            Event and showtime details are loaded from PostgreSQL. The seating floorplan below remains a Milestone 1 UI prototype — live <code className="font-mono">ShowSeat</code> availability and atomic seat holds will be connected in Milestone 3.
-          </span>
-        </div>
+        {/* Hold Conflict / Error Banner */}
+        {holdError && (
+          <div
+            role="alert"
+            className="p-3.5 border border-[var(--sc-accent)] bg-[var(--sc-accent)]/5 text-xs text-[var(--sc-ink-primary)] flex items-center gap-2.5"
+          >
+            <AlertCircle className="w-4 h-4 text-[var(--sc-accent)] shrink-0" />
+            <span>{holdError}</span>
+          </div>
+        )}
 
         {/* Max-Seat Limit Warning */}
         {limitWarning && (
@@ -195,33 +428,53 @@ export function SeatMapPage() {
           >
             <AlertCircle className="w-4 h-4 text-[var(--sc-accent)] shrink-0" />
             <span>
-              Maximum <strong>{MAX_SEATS_PER_SELECTION} seats</strong> can be selected in a single reservation. Deselect a seat to choose another.
+              Maximum <strong>{MAX_SEATS_PER_HOLD} seats</strong> can be selected in a single reservation. Deselect a seat to choose another.
             </span>
           </div>
         )}
 
-        {/* Main 70/30 Split */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          <div className="lg:col-span-8 space-y-4">
-            <SeatLegend />
-            <SeatMapCanvas
-              seatMap={seatMap}
-              selectedSeatIds={selectedSeatIds}
-              onToggleSeat={handleToggleSeat}
-            />
+        {/* Empty Inventory State */}
+        {seatMap.seats.length === 0 ? (
+          <div className="p-12 border border-dashed border-[var(--sc-border-hairline)] bg-[var(--sc-bg-paper)] text-center space-y-3">
+            <h2 className="font-editorial text-2xl text-[var(--sc-ink-primary)]">
+              No seats available for this showtime
+            </h2>
+            <p className="text-sm text-[var(--sc-ink-secondary)]">
+              Seat inventory has not been published for this performance yet.
+            </p>
+            <Button variant="secondary" onClick={() => void refreshSeatAvailability()}>
+              <RefreshCw className="w-4 h-4" /> Check again
+            </Button>
           </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+            <div className="lg:col-span-8 space-y-4">
+              <SeatLegend />
+              <SeatMapCanvas
+                seatMap={seatMap}
+                selectedSeatIds={selectedSeatIds}
+                heldByMeSeatIds={heldByMeSeatIds}
+                onToggleSeat={handleToggleSeat}
+              />
+            </div>
 
-          <div className="lg:col-span-4">
-            <BookingSummaryRail
-              selectedSeats={selectedSeats}
-              maxSeats={MAX_SEATS_PER_SELECTION}
-              onRemoveSeat={handleRemoveSeat}
-              onClearAll={handleClearAll}
-              onPrototypeHoldClick={() => setPrototypeNoticeVisible(true)}
-              prototypeNoticeVisible={prototypeNoticeVisible}
-            />
+            <div className="lg:col-span-4">
+              <BookingSummaryRail
+                selectedSeats={selectedSeats}
+                heldSeats={heldSeats}
+                maxSeats={MAX_SEATS_PER_HOLD}
+                isAuthenticated={isAuthenticated && user?.role === 'CUSTOMER'}
+                isSubmittingHold={isSubmittingHold}
+                isHoldAmbiguous={isHoldAmbiguous}
+                activeHold={activeHold}
+                remainingMs={remainingMs}
+                onRemoveSeat={handleRemoveSeat}
+                onClearAll={handleClearAll}
+                onHoldClick={() => void handleHoldClick()}
+              />
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </PageShell>
   );
