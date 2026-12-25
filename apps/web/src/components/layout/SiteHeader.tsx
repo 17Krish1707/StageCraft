@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
-import { Compass, LogOut, MapPin, Ticket, User } from 'lucide-react';
+import { Compass, LayoutDashboard, LogOut, MapPin, Ticket, User } from 'lucide-react';
 import { useAuth } from '../../features/auth/AuthContext';
+import { isOrganizerRole } from '../../features/organizer/organizerUtils';
 
 interface SiteHeaderProps {
   activeCity?: string;
@@ -69,6 +70,22 @@ export function SiteHeader({ activeCity }: SiteHeaderProps) {
             >
               <Ticket className="w-4 h-4" strokeWidth={1.75} />
               <span className="hidden sm:inline">My Bookings</span>
+            </NavLink>
+          )}
+
+          {isAuthenticated && isOrganizerRole(user?.role) && (
+            <NavLink
+              to="/organizer"
+              className={({ isActive }) =>
+                `inline-flex items-center gap-1.5 transition-colors ${
+                  isActive
+                    ? 'text-[var(--sc-ink-primary)] font-semibold'
+                    : 'text-[var(--sc-ink-secondary)] hover:text-[var(--sc-ink-primary)]'
+                }`
+              }
+            >
+              <LayoutDashboard className="w-4 h-4" strokeWidth={1.75} />
+              <span className="hidden sm:inline">Organizer</span>
             </NavLink>
           )}
 
