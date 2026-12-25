@@ -14,6 +14,10 @@
     "build:web": "npm run build --workspace=@stagecraft/web",
     "build:api": "npm run build --workspace=@stagecraft/api",
     "lint": "npm run lint --workspace=@stagecraft/web && npm run lint --workspace=@stagecraft/api",
-    "typecheck": "npm run typecheck --workspace=@stagecraft/web && npm run typecheck --workspace=@stagecraft/api"
+    "typecheck": "npm run typecheck --workspace=@stagecraft/web && npm run typecheck --workspace=@stagecraft/api",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1"
   }
 }

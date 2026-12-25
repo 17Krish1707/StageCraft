@@ -6,3 +6,7 @@ dist
 .env.*
 !.env.example
 apps/api/src/generated
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
