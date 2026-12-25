@@ -2,6 +2,10 @@ import { prisma } from '../../config/prisma.js';
 import { Prisma, type EventStatus, type UserRole } from '../../generated/prisma/client.js';
 import { AppError } from '../../shared/errors.js';
 import type {
+  OrganizerEventListItemDto,
+  OrganizerShowtimeListItemDto,
+} from '../organizer/organizer.schema.js';
+import type {
   CreateDraftEventInput,
   CreateShowtimeInput,
   OrganizerEventDto,
@@ -375,4 +379,129 @@ export async function publishOrganizerEvent(
   });
 
   return mapEventDto(updated);
+}
+
+export async function listOrganizerEvents(
+  actor: AuthActor,
+  statusFilter?: EventStatus,
+): Promise<OrganizerEventListItemDto[]> {
+  const rows = await prisma.event.findMany({
+    where: {
+      ...(actor.role === 'ADMIN' ? {} : { organizerId: actor.userId }),
+      ...(statusFilter ? { status: statusFilter } : {}),
+    },
+    orderBy: { createdAt: 'desc' },
+    select: {
+      id: true,
+      organizerId: true,
+      venueId: true,
+      slug: true,
+      title: true,
+      category: true,
+      description: true,
+      status: true,
+      createdAt: true,
+      venue: {
+        select: {
+          id: true,
+          name: true,
+          city: true,
+        },
+      },
+      _count: {
+        select: {
+          showtimes: true,
+        },
+      },
+    },
+  });
+
+  return rows.map((row) => ({
+    id: row.id,
+    organizerId: row.organizerId,
+    venueId: row.venueId,
+    slug: row.slug,
+    title: row.title,
+    category: row.category,
+    description: row.description,
+    status: row.status,
+    showtimeCount: row._count.showtimes,
+    createdAt: row.createdAt.toISOString(),
+    venue: row.venue,
+  }));
+}
+
+interface EventShowtimeAggRow {
+  id: string;
+  event_id: string;
+  starts_at: Date;
+  hold_duration_seconds: number;
+  status: 'SCHEDULED' | 'ON_SALE' | 'CLOSED';
+  created_at: Date;
+  total_seats: number;
+  available_seats: number;
+  held_seats: number;
+  booked_seats: number;
+}
+
+export async function listEventShowtimes(
+  eventId: string,
+  actor: AuthActor,
+): Promise<OrganizerShowtimeListItemDto[]> {
+  const event = await prisma.event.findUnique({
+    where: { id: eventId },
+    select: { id: true, organizerId: true },
+  });
+
+  if (!event) {
+    throw new AppError(404, 'EVENT_NOT_FOUND', 'Event not found.');
+  }
+
+  assertOwnership(event.organizerId, actor, 'event');
+
+  // Derive effective AVAILABLE vs HELD counts using PostgreSQL NOW() without mutating rows.
+  const rows = await prisma.$queryRaw<EventShowtimeAggRow[]>`
+    SELECT
+      st.id,
+      st.event_id,
+      st.starts_at,
+      st.hold_duration_seconds,
+      st.status::text AS status,
+      st.created_at,
+      COUNT(ss.id)::int AS total_seats,
+      COUNT(ss.id) FILTER (
+        WHERE ss.status = 'AVAILABLE'
+           OR (ss.status = 'HELD' AND ss.hold_expires_at <= NOW())
+      )::int AS available_seats,
+      COUNT(ss.id) FILTER (
+        WHERE ss.status = 'HELD' AND ss.hold_expires_at > NOW()
+      )::int AS held_seats,
+      COUNT(ss.id) FILTER (WHERE ss.status = 'BOOKED')::int AS booked_seats
+    FROM showtimes st
+    LEFT JOIN show_seats ss ON ss.showtime_id = st.id
+    WHERE st.event_id = ${eventId}::uuid
+    GROUP BY st.id
+    ORDER BY st.starts_at ASC
+  `;
+
+  return rows.map((row) => {
+    const totalSeats = Number(row.total_seats);
+    const bookedSeats = Number(row.booked_seats);
+    return {
+      id: row.id,
+      eventId: row.event_id,
+      startsAt: row.starts_at.toISOString(),
+      holdDurationSeconds: row.hold_duration_seconds,
+      status: row.status,
+      createdAt: row.created_at.toISOString(),
+      seatSummary: {
+        totalSeats,
+        availableSeats: Number(row.available_seats),
+        heldSeats: Number(row.held_seats),
+        bookedSeats,
+        fillRatePercent:
+          totalSeats > 0 ? Math.round((bookedSeats / totalSeats) * 10000) / 100 : 0,
+      },
+    };
+  });
 }

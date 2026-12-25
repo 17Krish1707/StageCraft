@@ -10,6 +10,8 @@ import {
 import {
   createDraftEvent,
   createShowtimeWithInventory,
+  listEventShowtimes,
+  listOrganizerEvents,
   publishOrganizerEvent,
 } from '../events/events-organizer.service.js';
 import {
@@ -17,7 +19,21 @@ import {
   generateVenueSeatsSchema,
   venueIdParamSchema,
 } from '../venues/venues.schema.js';
-import { createVenue, generateVenueSeats } from '../venues/venues.service.js';
+import {
+  createVenue,
+  generateVenueSeats,
+  getOrganizerVenueById,
+  listOrganizerVenues,
+} from '../venues/venues.service.js';
+import {
+  getOrganizerAnalytics,
+  getShowtimeMonitor,
+} from './organizer-analytics.service.js';
+import {
+  listOrganizerEventsQuerySchema,
+  organizerAnalyticsQuerySchema,
+  showIdParamSchema,
+} from './organizer.schema.js';
 
 export const organizerRouter = Router();
 
@@ -32,6 +48,114 @@ organizerRouter.get('/me', async (req, res, next) => {
 
     const user = await getCurrentUserProfile(req.auth.userId);
     res.status(200).json({ user });
+  } catch (error) {
+    next(error);
+  }
+});
+
+organizerRouter.get('/venues', async (req, res, next) => {
+  try {
+    if (!req.auth) {
+      throw new AppError(401, 'UNAUTHORIZED', 'Authentication required.');
+    }
+
+    const venues = await listOrganizerVenues(req.auth);
+    res.status(200).json({ venues });
+  } catch (error) {
+    next(error);
+  }
+});
+
+organizerRouter.get('/venues/:venueId', async (req, res, next) => {
+  try {
+    if (!req.auth) {
+      throw new AppError(401, 'UNAUTHORIZED', 'Authentication required.');
+    }
+
+    const paramParsed = venueIdParamSchema.safeParse(req.params);
+    if (!paramParsed.success) {
+      const firstIssue = paramParsed.error.issues[0]?.message ?? 'Invalid venueId.';
+      throw new AppError(400, 'VALIDATION_ERROR', firstIssue);
+    }
+
+    const venue = await getOrganizerVenueById(paramParsed.data.venueId, req.auth);
+    res.status(200).json({ venue });
+  } catch (error) {
+    next(error);
+  }
+});
+
+organizerRouter.get('/events', async (req, res, next) => {
+  try {
+    if (!req.auth) {
+      throw new AppError(401, 'UNAUTHORIZED', 'Authentication required.');
+    }
+
+    const queryParsed = listOrganizerEventsQuerySchema.safeParse(req.query);
+    if (!queryParsed.success) {
+      const firstIssue = queryParsed.error.issues[0]?.message ?? 'Invalid status filter.';
+      throw new AppError(400, 'VALIDATION_ERROR', firstIssue);
+    }
+
+    const events = await listOrganizerEvents(req.auth, queryParsed.data.status);
+    res.status(200).json({ events });
+  } catch (error) {
+    next(error);
+  }
+});
+
+organizerRouter.get('/events/:eventId/showtimes', async (req, res, next) => {
+  try {
+    if (!req.auth) {
+      throw new AppError(401, 'UNAUTHORIZED', 'Authentication required.');
+    }
+
+    const paramParsed = eventIdParamSchema.safeParse(req.params);
+    if (!paramParsed.success) {
+      const firstIssue = paramParsed.error.issues[0]?.message ?? 'Invalid eventId.';
+      throw new AppError(400, 'VALIDATION_ERROR', firstIssue);
+    }
+
+    const showtimes = await listEventShowtimes(paramParsed.data.eventId, req.auth);
+    res.status(200).json({ showtimes });
+  } catch (error) {
+    next(error);
+  }
+});
+
+organizerRouter.get('/shows/:showId/monitor', async (req, res, next) => {
+  try {
+    if (!req.auth) {
+      throw new AppError(401, 'UNAUTHORIZED', 'Authentication required.');
+    }
+
+    const paramParsed = showIdParamSchema.safeParse(req.params);
+    if (!paramParsed.success) {
+      const firstIssue = paramParsed.error.issues[0]?.message ?? 'Invalid showId.';
+      throw new AppError(400, 'VALIDATION_ERROR', firstIssue);
+    }
+
+    const monitor = await getShowtimeMonitor(paramParsed.data.showId, req.auth);
+    res.status(200).json(monitor);
+  } catch (error) {
+    next(error);
+  }
+});
+
+organizerRouter.get('/analytics', async (req, res, next) => {
+  try {
+    if (!req.auth) {
+      throw new AppError(401, 'UNAUTHORIZED', 'Authentication required.');
+    }
+
+    const queryParsed = organizerAnalyticsQuerySchema.safeParse(req.query);
+    if (!queryParsed.success) {
+      const firstIssue = queryParsed.error.issues[0]?.message ?? 'Invalid analytics query.';
+      throw new AppError(400, 'VALIDATION_ERROR', firstIssue);
+    }
+
+    const analytics = await getOrganizerAnalytics(req.auth, queryParsed.data.eventId);
+    res.status(200).json(analytics);
   } catch (error) {
     next(error);
   }

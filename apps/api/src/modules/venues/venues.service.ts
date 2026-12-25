@@ -2,6 +2,10 @@ import { prisma } from '../../config/prisma.js';
 import { Prisma, type UserRole } from '../../generated/prisma/client.js';
 import { AppError } from '../../shared/errors.js';
 import type {
+  OrganizerVenueDetailDto,
+  OrganizerVenueListItemDto,
+} from '../organizer/organizer.schema.js';
+import type {
   CreateVenueInput,
   GeneratedSeatSummaryDto,
   GenerateVenueSeatsInput,
@@ -211,5 +215,100 @@ export async function generateVenueSeats(
     venueId,
     createdCount: seatRecordsToCreate.length,
     sections: sectionSummaries,
+  };
+}
+
+export async function listOrganizerVenues(
+  actor: AuthActor,
+): Promise<OrganizerVenueListItemDto[]> {
+  const rows = await prisma.venue.findMany({
+    where: actor.role === 'ADMIN' ? {} : { organizerId: actor.userId },
+    orderBy: { createdAt: 'desc' },
+    select: {
+      id: true,
+      organizerId: true,
+      name: true,
+      city: true,
+      address: true,
+      createdAt: true,
+      _count: {
+        select: {
+          seats: true,
+          events: true,
+        },
+      },
+    },
+  });
+
+  return rows.map((row) => ({
+    id: row.id,
+    organizerId: row.organizerId,
+    name: row.name,
+    city: row.city,
+    address: row.address,
+    seatCount: row._count.seats,
+    eventCount: row._count.events,
+    createdAt: row.createdAt.toISOString(),
+  }));
+}
+
+export async function getOrganizerVenueById(
+  venueId: string,
+  actor: AuthActor,
+): Promise<OrganizerVenueDetailDto> {
+  const venue = await prisma.venue.findUnique({
+    where: { id: venueId },
+    select: {
+      id: true,
+      organizerId: true,
+      name: true,
+      city: true,
+      address: true,
+      layoutMetadata: true,
+      createdAt: true,
+      _count: {
+        select: {
+          seats: true,
+          events: true,
+        },
+      },
+      seats: {
+        orderBy: [
+          { y: 'asc' },
+          { x: 'asc' },
+          { section: 'asc' },
+          { rowLabel: 'asc' },
+          { seatNumber: 'asc' },
+        ],
+        select: {
+          id: true,
+          section: true,
+          rowLabel: true,
+          seatNumber: true,
+          x: true,
+          y: true,
+          isAccessible: true,
+        },
+      },
+    },
+  });
+
+  if (!venue) {
+    throw new AppError(404, 'VENUE_NOT_FOUND', 'Venue not found.');
+  }
+
+  assertVenueOwnership(venue.organizerId, actor);
+
+  return {
+    id: venue.id,
+    organizerId: venue.organizerId,
+    name: venue.name,
+    city: venue.city,
+    address: venue.address,
+    layoutMetadata: venue.layoutMetadata,
+    seatCount: venue._count.seats,
+    eventCount: venue._count.events,
+    createdAt: venue.createdAt.toISOString(),
+    seats: venue.seats,
   };
 }
