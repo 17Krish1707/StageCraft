@@ -1,14 +1,26 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { AlertCircle, ArrowLeft, RefreshCw } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { ApiClientError, isAbortError } from '../../lib/api';
 import { formatEventDate, formatINR, formatShowTime } from '../../lib/format';
+import {
+  attachShowtimeRealtime,
+  createShowtimeSocket,
+  type RealtimeConnectionStatus,
+} from '../../lib/realtimeClient';
 import type { ShowtimeMonitorResponseDto, ShowtimeMonitorSeatDto } from '../../types/organizer';
 import { fetchShowtimeMonitorApi } from './organizerApi';
 import { OrganizerLayout } from './OrganizerLayout';
-import { computeSvgBounds, formatPercent } from './organizerUtils';
+import {
+  computeSvgBounds,
+  createShowtimeMonitorRequestTracker,
+  formatPercent,
+  MONITOR_FALLBACK_POLL_MS,
+  shouldPollShowtimeMonitor,
+  shouldSubscribeShowtimeMonitor,
+} from './organizerUtils';
 
 function seatFill(seat: ShowtimeMonitorSeatDto): string {
   switch (seat.status) {
@@ -27,71 +39,237 @@ function seatStroke(seat: ShowtimeMonitorSeatDto): string {
   return seat.isAccessible ? '#1d4ed8' : '#141413';
 }
 
+function formatSyncTime(date: Date): string {
+  return new Intl.DateTimeFormat('en-IN', {
+    hour: 'numeric',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: true,
+  }).format(date);
+}
+
 export function ShowtimeMonitorPage() {
   const { showId } = useParams<{ showId: string }>();
 
   const [monitor, setMonitor] = useState<ShowtimeMonitorResponseDto | null>(null);
   const [loading, setLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [reloadKey, setReloadKey] = useState(0);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
+  const [realtimeStatus, setRealtimeStatus] =
+    useState<RealtimeConnectionStatus>('connecting');
 
+  const requestTrackerRef = useRef(createShowtimeMonitorRequestTracker());
+  const activeControllerRef = useRef<AbortController | null>(null);
+  const isFetchingRef = useRef(false);
+
+  const loadMonitor = useCallback(
+    async (mode: 'initial' | 'background') => {
+      if (!showId) {
+        setErrorMessage('Invalid showtime ID.');
+        setLoading(false);
+        setIsRefreshing(false);
+        return;
+      }
+
+      // Abort any older in-flight fetch before issuing a newer request.
+      activeControllerRef.current?.abort();
+      const controller = new AbortController();
+      activeControllerRef.current = controller;
+
+      const token = requestTrackerRef.current.beginRequest();
+      isFetchingRef.current = true;
+
+      if (mode === 'initial') {
+        setLoading(true);
+        setErrorMessage(null);
+      } else {
+        setIsRefreshing(true);
+      }
+
+      try {
+        const res = await fetchShowtimeMonitorApi(showId, controller.signal);
+        if (!requestTrackerRef.current.isCurrent(token)) return;
+        setMonitor(res);
+        setErrorMessage(null);
+        setRefreshError(null);
+        setLastSyncedAt(new Date());
+      } catch (err: unknown) {
+        if (isAbortError(err) || !requestTrackerRef.current.isCurrent(token)) return;
+        const msg =
+          err instanceof ApiClientError
+            ? err.message
+            : 'Unable to load showtime monitor data.';
+        if (mode === 'initial') {
+          setErrorMessage(msg);
+        } else {
+          // Preserve existing valid monitor data on background refresh failures.
+          setRefreshError(msg);
+        }
+      } finally {
+        if (requestTrackerRef.current.isCurrent(token)) {
+          isFetchingRef.current = false;
+          setLoading(false);
+          setIsRefreshing(false);
+        }
+      }
+    },
+    [showId],
+  );
+
+  // Scope requests to the active showId and reset cleanly on route change / unmount.
   useEffect(() => {
-    if (!showId) {
-      setErrorMessage('Invalid showtime ID.');
-      setLoading(false);
+    const tracker = requestTrackerRef.current;
+    tracker.enterShowtime(showId);
+    setMonitor(null);
+    setErrorMessage(null);
+    setRefreshError(null);
+    setLastSyncedAt(null);
+    setIsRefreshing(false);
+    setRealtimeStatus('connecting');
+    isFetchingRef.current = false;
+
+    void loadMonitor('initial');
+
+    return () => {
+      tracker.enterShowtime(undefined);
+      activeControllerRef.current?.abort();
+      activeControllerRef.current = null;
+      isFetchingRef.current = false;
+    };
+  }, [showId, loadMonitor]);
+
+  // Derived strictly from the loaded showtime matching the current route.
+  const loadedMonitorMatchesRoute =
+    monitor !== null && Boolean(showId) && monitor.showtime.id === showId;
+
+  const isRealtimeEligible =
+    loadedMonitorMatchesRoute && shouldSubscribeShowtimeMonitor(monitor);
+
+  // Reuse existing Socket.IO client & room subscription for eligible showtimes only.
+  useEffect(() => {
+    if (!showId || !isRealtimeEligible) {
       return;
     }
 
-    const controller = new AbortController();
-    setLoading(true);
-    setErrorMessage(null);
+    const socket = createShowtimeSocket();
+    const detach = attachShowtimeRealtime({
+      socket,
+      showtimeId: showId,
+      onStatusChange: (status) => {
+        setRealtimeStatus(status);
+      },
+      onRefresh: () => {
+        void loadMonitor('background');
+      },
+    });
 
-    fetchShowtimeMonitorApi(showId, controller.signal)
-      .then((res) => {
-        if (controller.signal.aborted) return;
-        setMonitor(res);
-      })
-      .catch((err: unknown) => {
-        if (isAbortError(err) || controller.signal.aborted) return;
-        setErrorMessage(
-          err instanceof ApiClientError
-            ? err.message
-            : 'Unable to load showtime monitor data.',
-        );
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
+    return () => {
+      detach();
+    };
+  }, [showId, isRealtimeEligible, loadMonitor]);
 
-    return () => controller.abort();
-  }, [showId, reloadKey]);
+  // Bounded 30s polling fallback ONLY when eligible and disconnected/reconnecting.
+  useEffect(() => {
+    if (!showId || !shouldPollShowtimeMonitor(isRealtimeEligible, realtimeStatus)) {
+      return;
+    }
+
+    const timer = window.setInterval(() => {
+      if (isFetchingRef.current) return;
+      void loadMonitor('background');
+    }, MONITOR_FALLBACK_POLL_MS);
+
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [showId, isRealtimeEligible, realtimeStatus, loadMonitor]);
+
+  // Refresh when the browser tab returns to focus (catches missed broadcasts & expired holds).
+  useEffect(() => {
+    if (!showId) return;
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void loadMonitor('background');
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [showId, loadMonitor]);
 
   const svgBounds = useMemo(
     () => computeSvgBounds(monitor?.seats ?? []),
     [monitor?.seats],
   );
 
+  const statusPill = useMemo(() => {
+    if (!isRealtimeEligible) {
+      return {
+        label: 'Manual',
+        dotClass: 'bg-[var(--sc-ink-muted)]',
+        title: 'Realtime updates are only active for published upcoming showtimes.',
+      };
+    }
+    switch (realtimeStatus) {
+      case 'connected':
+        return {
+          label: 'Live',
+          dotClass: 'bg-[var(--sc-accent)]',
+          title: 'Connected to live showtime updates.',
+        };
+      case 'connecting':
+        return {
+          label: 'Connecting…',
+          dotClass: 'bg-[#9c8a66] animate-pulse',
+          title: 'Establishing live connection.',
+        };
+      case 'reconnecting':
+        return {
+          label: 'Reconnecting…',
+          dotClass: 'bg-[#9c8a66] animate-pulse',
+          title: 'Live connection interrupted; retrying with 30s fallback polling.',
+        };
+    }
+  }, [isRealtimeEligible, realtimeStatus]);
+
   return (
     <OrganizerLayout
       eyebrow="Showtime Monitor"
-      title={monitor?.showtime.event.title ?? 'Showtime Monitor'}
+      title={loadedMonitorMatchesRoute ? monitor.showtime.event.title : 'Showtime Monitor'}
       subtitle={
-        monitor
+        loadedMonitorMatchesRoute
           ? `${monitor.showtime.event.venueName}, ${monitor.showtime.event.venueCity} • ${formatEventDate(monitor.showtime.startsAt)} at ${formatShowTime(monitor.showtime.startsAt)}`
-          : 'Live seat inventory and booking ledger (manual refresh; realtime arrives in M6.3).'
+          : 'Live seat inventory and booking ledger.'
       }
       actions={
         <>
+          {loadedMonitorMatchesRoute && (
+            <div
+              title={statusPill.title}
+              aria-live="polite"
+              className="inline-flex items-center gap-2 px-2.5 py-1.5 border border-[var(--sc-border-hairline)] bg-[var(--sc-bg-canvas)] text-[11px] font-mono uppercase tracking-wider text-[var(--sc-ink-primary)]"
+            >
+              <span className={`w-2 h-2 rounded-full ${statusPill.dotClass}`} aria-hidden="true" />
+              <span>{statusPill.label}</span>
+            </div>
+          )}
+
           <Button
             variant="secondary"
             size="sm"
-            disabled={loading}
-            onClick={() => setReloadKey((k) => k + 1)}
+            disabled={loading || isRefreshing}
+            onClick={() => void loadMonitor(loadedMonitorMatchesRoute ? 'background' : 'initial')}
           >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span>{loading ? 'Refreshing…' : 'Refresh'}</span>
+            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+            <span>{isRefreshing ? 'Syncing…' : 'Refresh'}</span>
           </Button>
-          {monitor && (
+
+          {loadedMonitorMatchesRoute && (
             <Link to={`/organizer/events/${monitor.showtime.event.id}`}>
               <Button variant="secondary" size="sm">
                 <ArrowLeft className="w-3.5 h-3.5" /> Event
@@ -101,12 +279,12 @@ export function ShowtimeMonitorPage() {
         </>
       }
     >
-      {loading && !monitor ? (
+      {loading && !loadedMonitorMatchesRoute ? (
         <div className="space-y-6" aria-label="Loading showtime monitor">
           <div className="h-28 border border-[var(--sc-border-hairline)] bg-[var(--sc-bg-paper)] animate-pulse" />
           <div className="h-72 border border-[var(--sc-border-hairline)] bg-[var(--sc-bg-paper)] animate-pulse" />
         </div>
-      ) : errorMessage || !monitor ? (
+      ) : errorMessage && !loadedMonitorMatchesRoute ? (
         <div
           role="alert"
           className="border border-[var(--sc-accent)] bg-[var(--sc-bg-paper)] p-10 text-center max-w-xl mx-auto space-y-4"
@@ -116,14 +294,39 @@ export function ShowtimeMonitorPage() {
             Could not load monitor
           </p>
           <p className="text-sm text-[var(--sc-ink-secondary)]">
-            {errorMessage ?? 'Showtime not found.'}
+            {errorMessage}
           </p>
-          <Button variant="secondary" onClick={() => setReloadKey((k) => k + 1)}>
+          <Button variant="secondary" onClick={() => void loadMonitor('initial')}>
             <RefreshCw className="w-4 h-4" /> Retry
           </Button>
         </div>
+      ) : !loadedMonitorMatchesRoute || !monitor ? (
+        <div className="h-64 border border-[var(--sc-border-hairline)] bg-[var(--sc-bg-paper)] animate-pulse" />
       ) : (
         <div className="space-y-8">
+          {/* Sync Meta & Non-blocking Refresh Error */}
+          <div className="flex flex-wrap items-center justify-between gap-3 text-[11px] font-mono text-[var(--sc-ink-muted)]">
+            <span>
+              {lastSyncedAt
+                ? `Last synced at ${formatSyncTime(lastSyncedAt)}`
+                : 'Awaiting initial sync'}
+              {isRefreshing ? ' • Updating…' : ''}
+            </span>
+            {!isRealtimeEligible && (
+              <span>Auto-updates disabled for non-public or past showtimes.</span>
+            )}
+          </div>
+
+          {refreshError && (
+            <div
+              role="alert"
+              className="border border-[var(--sc-accent)]/60 bg-[var(--sc-accent-soft)] px-4 py-2.5 text-xs text-[var(--sc-ink-primary)] flex items-center gap-2"
+            >
+              <AlertCircle className="w-4 h-4 text-[var(--sc-accent)] shrink-0" />
+              <span>Background refresh failed: {refreshError}. Showing last synced data.</span>
+            </div>
+          )}
+
           {/* KPI Strip */}
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 border border-[var(--sc-border-hairline)] bg-[var(--sc-bg-paper)] divide-y lg:divide-y-0 lg:divide-x divide-[var(--sc-border-hairline)]">
             <div className="p-5 space-y-1">

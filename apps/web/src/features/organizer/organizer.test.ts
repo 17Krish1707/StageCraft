@@ -15,10 +15,14 @@ import {
 } from './organizerApi';
 import {
   buildVenueSeatPreview,
+  createShowtimeMonitorRequestTracker,
   formatPercent,
   isOrganizerRole,
+  MONITOR_FALLBACK_POLL_MS,
   parseAccessibleSeatRefs,
   parseRowLabels,
+  shouldPollShowtimeMonitor,
+  shouldSubscribeShowtimeMonitor,
   validateCreateEventForm,
   validateCreateShowtimeForm,
   validateCreateVenueForm,
@@ -256,5 +260,77 @@ describe('M6.2 — Organizer Frontend', () => {
         { name: 'Orchestra', rows: ['A', 'B'], seatsPerRow: 4, aisleAfterSeat: 2, accessibleSeats: [{ rowLabel: 'A', seatNumber: 1 }] },
       ]),
     ).toBeNull();
+  });
+
+  it('M6.3: checks realtime subscription eligibility strictly matching backend rules', () => {
+    const nowMs = Date.parse('2026-12-25T12:00:00.000Z');
+    const makeMonitor = (overrides: {
+      eventStatus?: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
+      showStatus?: 'SCHEDULED' | 'ON_SALE' | 'CLOSED' | string;
+      startsAt?: string;
+    }) => ({
+      showtime: {
+        id: 'show-1',
+        startsAt: overrides.startsAt ?? '2026-12-26T12:00:00.000Z',
+        holdDurationSeconds: 300,
+        status: (overrides.showStatus ?? 'ON_SALE') as 'SCHEDULED' | 'ON_SALE' | 'CLOSED',
+        event: {
+          id: 'evt-1',
+          slug: 'symphony',
+          title: 'Symphony',
+          category: 'Classical',
+          status: overrides.eventStatus ?? 'PUBLISHED',
+          venueName: 'Hall',
+          venueCity: 'Bengaluru',
+        },
+      },
+    });
+
+    expect(shouldSubscribeShowtimeMonitor(makeMonitor({ showStatus: 'SCHEDULED' }), nowMs)).toBe(true);
+    expect(shouldSubscribeShowtimeMonitor(makeMonitor({ showStatus: 'ON_SALE' }), nowMs)).toBe(true);
+    expect(shouldSubscribeShowtimeMonitor(makeMonitor({ eventStatus: 'DRAFT' }), nowMs)).toBe(false);
+    expect(shouldSubscribeShowtimeMonitor(makeMonitor({ eventStatus: 'ARCHIVED' }), nowMs)).toBe(false);
+    expect(shouldSubscribeShowtimeMonitor(makeMonitor({ showStatus: 'CLOSED' }), nowMs)).toBe(false);
+    expect(shouldSubscribeShowtimeMonitor(makeMonitor({ showStatus: 'UNKNOWN' }), nowMs)).toBe(false);
+    expect(
+      shouldSubscribeShowtimeMonitor(makeMonitor({ startsAt: '2026-12-25T12:00:00.000Z' }), nowMs),
+    ).toBe(false);
+    expect(
+      shouldSubscribeShowtimeMonitor(makeMonitor({ startsAt: '2026-12-24T12:00:00.000Z' }), nowMs),
+    ).toBe(false);
+    expect(shouldSubscribeShowtimeMonitor(makeMonitor({ startsAt: 'not-a-date' }), nowMs)).toBe(false);
+    expect(shouldSubscribeShowtimeMonitor(null, nowMs)).toBe(false);
+  });
+
+  it('M6.3: discards stale monitor requests, route switches, and unmount completions', () => {
+    const tracker = createShowtimeMonitorRequestTracker();
+    tracker.enterShowtime('show-A');
+
+    const req1 = tracker.beginRequest();
+    expect(tracker.isCurrent(req1)).toBe(true);
+
+    const req2 = tracker.beginRequest();
+    expect(tracker.isCurrent(req1)).toBe(false);
+    expect(tracker.isCurrent(req2)).toBe(true);
+
+    // Navigating to show-B invalidates show-A's latest request
+    tracker.enterShowtime('show-B');
+    expect(tracker.isCurrent(req2)).toBe(false);
+
+    const reqB = tracker.beginRequest();
+    expect(tracker.isCurrent(reqB)).toBe(true);
+
+    // Unmount invalidates active request
+    tracker.enterShowtime(undefined);
+    expect(tracker.isCurrent(reqB)).toBe(false);
+  });
+
+  it('M6.3: enables 30-second fallback polling only when eligible and reconnecting', () => {
+    expect(MONITOR_FALLBACK_POLL_MS).toBe(30_000);
+    expect(shouldPollShowtimeMonitor(true, 'reconnecting')).toBe(true);
+    expect(shouldPollShowtimeMonitor(true, 'connected')).toBe(false);
+    expect(shouldPollShowtimeMonitor(true, 'connecting')).toBe(false);
+    expect(shouldPollShowtimeMonitor(false, 'reconnecting')).toBe(false);
+    expect(shouldPollShowtimeMonitor(false, 'connected')).toBe(false);
   });
 });

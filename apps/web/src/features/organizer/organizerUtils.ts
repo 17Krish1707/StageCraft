@@ -1,7 +1,9 @@
+import type { RealtimeConnectionStatus } from '../../lib/realtimeClient';
 import type { UserRole } from '../../types/auth';
 import type {
   AccessibleSeatRef,
   OrganizerVenueSeatDto,
+  ShowtimeMonitorResponseDto,
   VenueSeatSectionInput,
 } from '../../types/organizer';
 
@@ -253,4 +255,80 @@ export function validateCreateShowtimeForm(input: {
     }
   }
   return null;
+}
+
+export const MONITOR_FALLBACK_POLL_MS = 30_000;
+
+/**
+ * Matches backend `isShowtimePubliclyAccessible()` eligibility:
+ * only PUBLISHED events with SCHEDULED/ON_SALE showtimes strictly in the future
+ * can join the public `show:${showtimeId}` Socket.IO room.
+ */
+export function shouldSubscribeShowtimeMonitor(
+  monitor: Pick<ShowtimeMonitorResponseDto, 'showtime'> | null,
+  nowMs = Date.now(),
+): boolean {
+  if (!monitor) return false;
+  const { event, status, startsAt } = monitor.showtime;
+  if (event.status !== 'PUBLISHED') return false;
+  if (status !== 'SCHEDULED' && status !== 'ON_SALE') return false;
+  const startsMs = Date.parse(startsAt);
+  if (Number.isNaN(startsMs)) return false;
+  return startsMs > nowMs;
+}
+
+/**
+ * Bounded fallback polling runs ONLY when the showtime is eligible for realtime
+ * updates AND the Socket.IO connection is currently disconnected/reconnecting.
+ */
+export function shouldPollShowtimeMonitor(
+  eligible: boolean,
+  status: RealtimeConnectionStatus,
+): boolean {
+  return eligible && status === 'reconnecting';
+}
+
+export interface MonitorRequestToken {
+  epoch: number;
+  showId: string | undefined;
+  requestId: number;
+}
+
+export interface ShowtimeMonitorRequestTracker {
+  enterShowtime: (showId: string | undefined) => void;
+  beginRequest: () => MonitorRequestToken;
+  isCurrent: (token: MonitorRequestToken) => boolean;
+}
+
+/**
+ * Monotonic request tracker scoped to the active `showId`.
+ * Ensures older responses, responses from a prior showtime, and responses
+ * completing after unmount can never overwrite newer monitor state.
+ */
+export function createShowtimeMonitorRequestTracker(): ShowtimeMonitorRequestTracker {
+  let epoch = 0;
+  let activeShowId: string | undefined = undefined;
+  let latestRequestId = 0;
+
+  return {
+    enterShowtime(showId: string | undefined): void {
+      epoch += 1;
+      activeShowId = showId;
+    },
+    beginRequest(): MonitorRequestToken {
+      latestRequestId += 1;
+      return {
+        epoch,
+        showId: activeShowId,
+        requestId: latestRequestId,
+      };
+    },
+    isCurrent(token: MonitorRequestToken): boolean {
+      return (
+        token.epoch === epoch &&
+        token.showId === activeShowId &&
+        token.requestId === latestRequestId
+      );
+    },
+  };
 }
