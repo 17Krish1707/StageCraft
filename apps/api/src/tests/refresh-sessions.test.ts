@@ -6,7 +6,11 @@ import { disconnectPrisma, prisma } from '../config/prisma.js';
 import { REFRESH_COOKIE_NAME } from '../modules/auth/refresh-cookie.js';
 import { hashRefreshToken } from '../modules/auth/refresh-session.service.js';
 
-const app = createApp();
+const app = createApp({
+  rateLimitPolicies: {
+    authIp: { limit: 1000, windowMs: 60_000 },
+  },
+});
 const runId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 const createdEmails: string[] = [];
 const trustedOrigin = env.CORS_ORIGIN.split(',')[0].trim();

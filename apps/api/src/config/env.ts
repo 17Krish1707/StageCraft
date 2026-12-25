@@ -32,6 +32,13 @@ const envSchema = z.object({
     .trim()
     .optional()
     .transform((val) => (val && val.length > 0 ? val : undefined)),
+  // Rate limiting policies (M4 Step 4A3 — positive integers with sensible defaults).
+  RATE_LIMIT_AUTH_MAX: z.coerce.number().int().positive().default(10),
+  RATE_LIMIT_AUTH_WINDOW_MS: z.coerce.number().int().positive().default(15 * 60 * 1000),
+  RATE_LIMIT_HOLD_IP_MAX: z.coerce.number().int().positive().default(30),
+  RATE_LIMIT_HOLD_IP_WINDOW_MS: z.coerce.number().int().positive().default(60 * 1000),
+  RATE_LIMIT_HOLD_USER_MAX: z.coerce.number().int().positive().default(10),
+  RATE_LIMIT_HOLD_USER_WINDOW_MS: z.coerce.number().int().positive().default(60 * 1000),
 });
 
 const parsed = envSchema.safeParse(process.env);

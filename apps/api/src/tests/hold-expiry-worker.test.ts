@@ -9,7 +9,13 @@ import {
   runHoldExpiryBatch,
 } from '../modules/bookings/hold-expiry-worker.service.js';
 
-const app = createApp();
+const app = createApp({
+  rateLimitPolicies: {
+    authIp: { limit: 1000, windowMs: 60_000 },
+    holdIp: { limit: 1000, windowMs: 60_000 },
+    holdUser: { limit: 1000, windowMs: 60_000 },
+  },
+});
 const runId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
 let organizerId = '';

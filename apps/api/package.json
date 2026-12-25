@@ -12,6 +12,7 @@
     "test": "vitest run",
     "test:realtime:redis": "node -e \"process.env.REQUIRE_REDIS='true'; import('node:child_process').then(({spawnSync})=>{const r=spawnSync('npx',['vitest','run','src/tests/realtime.test.ts'],{stdio:'inherit',shell:process.platform==='win32'});process.exit(r.status??1);})\"",
     "test:seat-events:redis": "node -e \"process.env.REQUIRE_REDIS='true'; import('node:child_process').then(({spawnSync})=>{const r=spawnSync('npx',['vitest','run','src/tests/seat-events.test.ts'],{stdio:'inherit',shell:process.platform==='win32'});process.exit(r.status??1);})\"",
+    "test:rate-limit:redis": "node -e \"process.env.REQUIRE_REDIS='true'; import('node:child_process').then(({spawnSync})=>{const r=spawnSync('npx',['vitest','run','src/tests/rate-limit.test.ts'],{stdio:'inherit',shell:process.platform==='win32'});process.exit(r.status??1);})\"",
     "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate",
     "prisma:migrate": "prisma migrate dev",

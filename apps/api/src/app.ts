@@ -4,7 +4,7 @@ import express from 'express';
 import helmet from 'helmet';
 import { env } from './config/env.js';
 import { adminRouter } from './modules/admin/admin.routes.js';
-import { authRouter } from './modules/auth/auth.routes.js';
+import { createAuthRouter } from './modules/auth/auth.routes.js';
 import { createBookingsRouter } from './modules/bookings/bookings.routes.js';
 import { eventsRouter } from './modules/events/events.routes.js';
 import { healthRouter } from './modules/health/health.routes.js';
@@ -13,13 +13,23 @@ import { createWebhooksRouter } from './modules/payments/webhooks.routes.js';
 import type { SeatEventPublisher } from './modules/realtime/seat-events.publisher.js';
 import { createShowsRouter } from './modules/shows/shows.routes.js';
 import { errorHandler, notFoundHandler } from './shared/errors.js';
+import {
+  createRateLimitStore,
+  getDefaultRateLimitPolicies,
+  type RateLimitPolicies,
+  type RateLimitStore,
+} from './shared/rate-limiter.js';
 
 export interface CreateAppOptions {
   seatEventPublisher?: SeatEventPublisher;
+  rateLimitStore?: RateLimitStore;
+  rateLimitPolicies?: Partial<RateLimitPolicies>;
 }
 
 export function createApp(options: CreateAppOptions = {}) {
   const app = express();
+  const defaultPolicies = getDefaultRateLimitPolicies();
+  const rateLimitStore = options.rateLimitStore ?? createRateLimitStore();
 
   const allowedOrigins = env.CORS_ORIGIN.split(',')
     .map((origin) => origin.trim())
@@ -52,9 +62,23 @@ export function createApp(options: CreateAppOptions = {}) {
   app.use(express.json());
 
   app.use('/api/health', healthRouter);
-  app.use('/api/auth', authRouter);
+  app.use(
+    '/api/auth',
+    createAuthRouter({
+      rateLimitStore,
+      rateLimitPolicy: options.rateLimitPolicies?.authIp ?? defaultPolicies.authIp,
+    }),
+  );
   app.use('/api/events', eventsRouter);
-  app.use('/api/shows', createShowsRouter({ seatEventPublisher: options.seatEventPublisher }));
+  app.use(
+    '/api/shows',
+    createShowsRouter({
+      seatEventPublisher: options.seatEventPublisher,
+      rateLimitStore,
+      holdIpPolicy: options.rateLimitPolicies?.holdIp ?? defaultPolicies.holdIp,
+      holdUserPolicy: options.rateLimitPolicies?.holdUser ?? defaultPolicies.holdUser,
+    }),
+  );
   app.use(
     '/api/bookings',
     createBookingsRouter({ seatEventPublisher: options.seatEventPublisher }),

@@ -8,25 +8,30 @@ import {
   NOOP_SEAT_EVENT_PUBLISHER,
   type SeatEventPublisher,
 } from './modules/realtime/seat-events.publisher.js';
+import { createRateLimitStore } from './shared/rate-limiter.js';
 
 const publisherRef: { current: SeatEventPublisher } = {
   current: NOOP_SEAT_EVENT_PUBLISHER,
 };
+const rateLimitStore = createRateLimitStore({
+  redisUrl: env.REDIS_URL,
+});
 const app = createApp({
   seatEventPublisher: {
     publishSeatsUpdated: (showtimeId) => publisherRef.current.publishSeatsUpdated(showtimeId),
   },
+  rateLimitStore,
 });
 const server = http.createServer(app);
 const realtime = createRealtimeServer(server);
 publisherRef.current = createSocketIOSeatEventPublisher(realtime.io);
 
 async function start(): Promise<void> {
-  await realtime.connectRedis();
+  await Promise.all([realtime.connectRedis(), rateLimitStore.connect()]);
 
   server.listen(env.API_PORT, () => {
     console.log(
-      `@stagecraft/api listening on http://localhost:${env.API_PORT} (realtimeAdapter=${realtime.getAdapterMode()})`,
+      `@stagecraft/api listening on http://localhost:${env.API_PORT} (realtimeAdapter=${realtime.getAdapterMode()}, rateLimitStore=${rateLimitStore.getMode()})`,
     );
   });
 }
@@ -59,6 +64,16 @@ async function shutdown(signal: string): Promise<void> {
       resolve();
     });
   });
+
+  // Close the shared Redis rate limiter only AFTER the HTTP server has stopped
+  // accepting requests and in-flight HTTP requests have completed.
+  try {
+    await rateLimitStore.close();
+    console.log('Rate limiter store closed.');
+  } catch (rlError) {
+    console.error('Error closing rate limiter store:', rlError);
+    process.exitCode = 1;
+  }
 
   try {
     await disconnectPrisma();

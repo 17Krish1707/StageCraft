@@ -12,7 +12,13 @@ import {
   type RazorpayOrder,
 } from '../modules/payments/razorpay.client.js';
 
-const app = createApp();
+const app = createApp({
+  rateLimitPolicies: {
+    authIp: { limit: 1000, windowMs: 60_000 },
+    holdIp: { limit: 1000, windowMs: 60_000 },
+    holdUser: { limit: 1000, windowMs: 60_000 },
+  },
+});
 const runId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 const MOCK_KEY_ID = 'rzp_test_mockOrderKey';
 

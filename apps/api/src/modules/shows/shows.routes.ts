@@ -1,5 +1,12 @@
 import { Router } from 'express';
 import { AppError } from '../../shared/errors.js';
+import {
+  createRateLimitMiddleware,
+  createRateLimitStore,
+  getDefaultRateLimitPolicies,
+  type RateLimitPolicy,
+  type RateLimitStore,
+} from '../../shared/rate-limiter.js';
 import { requireAuth, requireRole } from '../auth/auth.middleware.js';
 import {
   createHoldBodySchema,
@@ -10,8 +17,33 @@ import type { SeatEventPublisher } from '../realtime/seat-events.publisher.js';
 import { showIdParamSchema } from './shows.schema.js';
 import { getPublicShowSeats } from './shows.service.js';
 
-export function createShowsRouter(options: { seatEventPublisher?: SeatEventPublisher } = {}) {
+export interface CreateShowsRouterOptions {
+  seatEventPublisher?: SeatEventPublisher;
+  rateLimitStore?: RateLimitStore;
+  holdIpPolicy?: RateLimitPolicy;
+  holdUserPolicy?: RateLimitPolicy;
+}
+
+export function createShowsRouter(options: CreateShowsRouterOptions = {}) {
   const router = Router();
+  const defaults = getDefaultRateLimitPolicies();
+  const store = options.rateLimitStore ?? createRateLimitStore();
+
+  const holdIpLimiter = createRateLimitMiddleware({
+    store,
+    prefix: 'hold:ip',
+    policy: options.holdIpPolicy ?? defaults.holdIp,
+    keyGenerator: (req) => req.ip || 'unknown',
+    message: 'Too many seat hold requests from this IP. Please slow down.',
+  });
+
+  const holdUserLimiter = createRateLimitMiddleware({
+    store,
+    prefix: 'hold:user',
+    policy: options.holdUserPolicy ?? defaults.holdUser,
+    keyGenerator: (req) => req.auth?.userId ?? 'anonymous',
+    message: 'Too many seat hold requests for this account. Please slow down.',
+  });
 
   router.get('/:showId/seats', async (req, res, next) => {
     try {
@@ -30,8 +62,10 @@ export function createShowsRouter(options: { seatEventPublisher?: SeatEventPubli
 
   router.post(
     '/:showId/holds',
+    holdIpLimiter,
     requireAuth,
     requireRole('CUSTOMER'),
+    holdUserLimiter,
     async (req, res, next) => {
       try {
         if (!req.auth) {

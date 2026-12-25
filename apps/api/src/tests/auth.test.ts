@@ -5,7 +5,11 @@ import { createApp } from '../app.js';
 import { env } from '../config/env.js';
 import { disconnectPrisma, prisma } from '../config/prisma.js';
 
-const app = createApp();
+const app = createApp({
+  rateLimitPolicies: {
+    authIp: { limit: 1000, windowMs: 60_000 },
+  },
+});
 const runId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 const createdEmails: string[] = [];
 

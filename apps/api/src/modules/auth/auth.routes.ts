@@ -1,5 +1,12 @@
 import { Router } from 'express';
 import { AppError } from '../../shared/errors.js';
+import {
+  createRateLimitMiddleware,
+  createRateLimitStore,
+  getDefaultRateLimitPolicies,
+  type RateLimitPolicy,
+  type RateLimitStore,
+} from '../../shared/rate-limiter.js';
 import { requireAuth } from './auth.middleware.js';
 import { loginSchema, registerSchema } from './auth.schema.js';
 import {
@@ -19,9 +26,25 @@ import {
   rotateRefreshSession,
 } from './refresh-session.service.js';
 
-export const authRouter = Router();
+export interface CreateAuthRouterOptions {
+  rateLimitStore?: RateLimitStore;
+  rateLimitPolicy?: RateLimitPolicy;
+}
 
-authRouter.post('/register', requireTrustedOrigin, async (req, res, next) => {
+export function createAuthRouter(options: CreateAuthRouterOptions = {}) {
+  const authRouter = Router();
+  const store = options.rateLimitStore ?? createRateLimitStore();
+  const policy = options.rateLimitPolicy ?? getDefaultRateLimitPolicies().authIp;
+
+  const authIpLimiter = createRateLimitMiddleware({
+    store,
+    prefix: 'auth:ip',
+    policy,
+    keyGenerator: (req) => req.ip || 'unknown',
+    message: 'Too many authentication requests. Please try again later.',
+  });
+
+  authRouter.post('/register', authIpLimiter, requireTrustedOrigin, async (req, res, next) => {
   try {
     const parsed = registerSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -39,7 +62,7 @@ authRouter.post('/register', requireTrustedOrigin, async (req, res, next) => {
   }
 });
 
-authRouter.post('/login', requireTrustedOrigin, async (req, res, next) => {
+  authRouter.post('/login', authIpLimiter, requireTrustedOrigin, async (req, res, next) => {
   try {
     const parsed = loginSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -57,7 +80,7 @@ authRouter.post('/login', requireTrustedOrigin, async (req, res, next) => {
   }
 });
 
-authRouter.post('/refresh', requireTrustedOrigin, async (req, res, next) => {
+  authRouter.post('/refresh', authIpLimiter, requireTrustedOrigin, async (req, res, next) => {
   try {
     const rawToken = req.cookies?.[REFRESH_COOKIE_NAME] as string | undefined;
     if (!rawToken) {
@@ -74,7 +97,7 @@ authRouter.post('/refresh', requireTrustedOrigin, async (req, res, next) => {
   }
 });
 
-authRouter.post('/logout', requireTrustedOrigin, async (req, res, next) => {
+  authRouter.post('/logout', authIpLimiter, requireTrustedOrigin, async (req, res, next) => {
   try {
     const rawToken = req.cookies?.[REFRESH_COOKIE_NAME] as string | undefined;
     await revokeRefreshSessionByToken(rawToken);
@@ -98,3 +121,8 @@ authRouter.get('/me', requireAuth, async (req, res, next) => {
     next(error);
   }
 });
+
+  return authRouter;
+}
+
+export const authRouter = createAuthRouter();
