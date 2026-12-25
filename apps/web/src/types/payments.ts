@@ -74,6 +74,14 @@ export interface BookingDetailResponse {
   booking: CustomerBookingDetailDto;
 }
 
+export interface ReleaseHoldResponse {
+  booking: {
+    id: string;
+    status: 'CANCELLED' | 'EXPIRED';
+  };
+  releasedSeatCount: number;
+}
+
 export interface RazorpayCheckoutConfigDto {
   keyId: string;
   orderId: string;

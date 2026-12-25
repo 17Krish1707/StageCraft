@@ -276,3 +276,23 @@ export function deriveConfirmationViewState(
     latestTransaction,
   };
 }
+
+/**
+ * Returns true only for confirmed bookings that should render the printable
+ * Stagecraft editorial ticket pass.
+ */
+export function isTicketPassView(viewKind: ConfirmationViewKind): boolean {
+  return viewKind === 'CONFIRMED' || viewKind === 'CONFIRMED_DUPLICATE_CAPTURE';
+}
+
+/**
+ * Returns true only when the booking is still PENDING_HOLD and has NOT
+ * progressed to an authorized payment awaiting capture.
+ * Confirmed, expired, and cancelled bookings can never be released.
+ */
+export function canReleaseHold(
+  booking: Pick<CustomerBookingDetailDto, 'status'>,
+  viewKind: ConfirmationViewKind,
+): boolean {
+  return booking.status === 'PENDING_HOLD' && viewKind !== 'PENDING_AUTHORIZED';
+}

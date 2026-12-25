@@ -27,7 +27,7 @@ export function SiteHeader({ activeCity }: SiteHeaderProps) {
       : { from: `${location.pathname}${location.search}` };
 
   return (
-    <header className="sticky top-0 z-30 bg-[var(--sc-bg-canvas)]/95 backdrop-blur-sm border-b border-[var(--sc-border-hairline)]">
+    <header className="sticky top-0 z-30 bg-[var(--sc-bg-canvas)]/95 backdrop-blur-sm border-b border-[var(--sc-border-hairline)] print:hidden">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
         <Link
           to="/"

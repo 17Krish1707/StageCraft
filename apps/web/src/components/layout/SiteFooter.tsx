@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom';
 
 export function SiteFooter() {
   return (
-    <footer className="border-t border-[var(--sc-border-hairline)] bg-[var(--sc-bg-paper)] mt-20">
+    <footer className="border-t border-[var(--sc-border-hairline)] bg-[var(--sc-bg-paper)] mt-20 print:hidden">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 grid grid-cols-1 md:grid-cols-3 gap-8">
         <div>
           <p className="font-editorial text-2xl text-[var(--sc-ink-primary)]">Stagecraft</p>

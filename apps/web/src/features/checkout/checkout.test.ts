@@ -3,6 +3,7 @@ import { ApiClientError, resetApiAuthState, setAccessToken } from '../../lib/api
 import type { CustomerBookingDetailDto } from '../../types/payments';
 import {
   canProceedToPayment,
+  canReleaseHold,
   closeOwnedRazorpayInstance,
   createBookingRequestTracker,
   deriveConfirmationViewState,
@@ -11,12 +12,14 @@ import {
   isAmbiguousOrderError,
   isAmbiguousVerifyError,
   isManualReconciliationOrderError,
+  isTicketPassView,
   resolveOrderIdempotencyKey,
   shouldResetOrderIdempotencyKey,
 } from './checkoutUtils';
 import {
   createPaymentOrderApi,
   fetchBookingDetailsApi,
+  releaseBookingHoldApi,
   verifyCheckoutPaymentApi,
 } from './paymentsApi';
 import { buildRazorpayCheckoutOptions } from './razorpayCheckout';
@@ -454,5 +457,82 @@ describe('M3 Step 3A3 — Frontend Razorpay Checkout & Booking Confirmation', ()
     expect(
       deriveConfirmationViewState(makeBaseBooking({ status: 'CANCELLED', paymentAttempts: [] })).kind,
     ).toBe('CANCELLED');
+  });
+
+  it('calls DELETE /api/bookings/:bookingId/hold with Authorization and AbortSignal', async () => {
+    const controller = new AbortController();
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      jsonResponse({
+        booking: { id: 'booking-1', status: 'CANCELLED' },
+        releasedSeatCount: 2,
+      }),
+    );
+
+    const res = await releaseBookingHoldApi('booking-1', controller.signal);
+    expect(res).toEqual({
+      booking: { id: 'booking-1', status: 'CANCELLED' },
+      releasedSeatCount: 2,
+    });
+
+    const [url, init] = fetchSpy.mock.calls[0];
+    expect(url).toBe('/api/bookings/booking-1/hold');
+    expect(init?.method).toBe('DELETE');
+    expect(init?.signal).toBe(controller.signal);
+    expect((init?.headers as Headers).get('Authorization')).toBe('Bearer customer-jwt');
+  });
+
+  it('propagates typed ApiClientError when hold release is rejected (409, 403, 404)', async () => {
+    const cases = [
+      {
+        status: 409,
+        error: 'CONFIRMED_BOOKING_IMMUTABLE',
+        message: 'Confirmed bookings cannot be cancelled in the MVP.',
+      },
+      {
+        status: 403,
+        error: 'FORBIDDEN',
+        message: 'You do not have permission to release this booking.',
+      },
+      {
+        status: 404,
+        error: 'BOOKING_NOT_FOUND',
+        message: 'Booking not found.',
+      },
+    ];
+
+    for (const errCase of cases) {
+      vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+        jsonResponse({ error: errCase.error, message: errCase.message }, errCase.status),
+      );
+      await expect(releaseBookingHoldApi('booking-1')).rejects.toMatchObject({
+        name: 'ApiClientError',
+        status: errCase.status,
+        code: errCase.error,
+        message: errCase.message,
+      } satisfies Partial<ApiClientError>);
+    }
+  });
+
+  it('allows hold release only for PENDING_HOLD without PENDING_AUTHORIZED and shows ticket pass only for confirmed bookings', () => {
+    expect(canReleaseHold({ status: 'PENDING_HOLD' }, 'PENDING_HOLD')).toBe(true);
+    expect(canReleaseHold({ status: 'PENDING_HOLD' }, 'PENDING_FAILED')).toBe(true);
+
+    // Never allow release during PENDING_AUTHORIZED or on terminal states
+    expect(canReleaseHold({ status: 'PENDING_HOLD' }, 'PENDING_AUTHORIZED')).toBe(false);
+    expect(canReleaseHold({ status: 'CONFIRMED' }, 'CONFIRMED')).toBe(false);
+    expect(canReleaseHold({ status: 'CONFIRMED' }, 'CONFIRMED_DUPLICATE_CAPTURE')).toBe(false);
+    expect(canReleaseHold({ status: 'EXPIRED' }, 'EXPIRED')).toBe(false);
+    expect(canReleaseHold({ status: 'EXPIRED' }, 'EXPIRED_WITH_CAPTURE')).toBe(false);
+    expect(canReleaseHold({ status: 'CANCELLED' }, 'CANCELLED')).toBe(false);
+
+    // Printable ticket pass is strictly for confirmed bookings
+    expect(isTicketPassView('CONFIRMED')).toBe(true);
+    expect(isTicketPassView('CONFIRMED_DUPLICATE_CAPTURE')).toBe(true);
+    expect(isTicketPassView('PENDING_HOLD')).toBe(false);
+    expect(isTicketPassView('PENDING_AUTHORIZED')).toBe(false);
+    expect(isTicketPassView('PENDING_FAILED')).toBe(false);
+    expect(isTicketPassView('EXPIRED')).toBe(false);
+    expect(isTicketPassView('EXPIRED_WITH_CAPTURE')).toBe(false);
+    expect(isTicketPassView('CANCELLED')).toBe(false);
   });
 });

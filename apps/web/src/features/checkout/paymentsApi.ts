@@ -2,6 +2,7 @@ import { apiFetch } from '../../lib/api';
 import type {
   BookingDetailResponse,
   CreatePaymentOrderResponse,
+  ReleaseHoldResponse,
   VerifyPaymentPayload,
   VerifyPaymentResponse,
 } from '../../types/payments';
@@ -58,6 +59,19 @@ export async function fetchBookingDetailsApi(
     `/api/bookings/${encodeURIComponent(bookingId)}`,
     {
       method: 'GET',
+      signal,
+    },
+  );
+}
+
+export async function releaseBookingHoldApi(
+  bookingId: string,
+  signal?: AbortSignal,
+): Promise<ReleaseHoldResponse> {
+  return apiFetch<ReleaseHoldResponse>(
+    `/api/bookings/${encodeURIComponent(bookingId)}/hold`,
+    {
+      method: 'DELETE',
       signal,
     },
   );
