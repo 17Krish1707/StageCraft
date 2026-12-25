@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
-import { Compass, LogOut, MapPin, User } from 'lucide-react';
+import { Compass, LogOut, MapPin, Ticket, User } from 'lucide-react';
 import { useAuth } from '../../features/auth/AuthContext';
 
 interface SiteHeaderProps {
@@ -55,6 +55,22 @@ export function SiteHeader({ activeCity }: SiteHeaderProps) {
             <Compass className="w-4 h-4" strokeWidth={1.75} />
             <span className="hidden sm:inline">Programme</span>
           </NavLink>
+
+          {isAuthenticated && user?.role === 'CUSTOMER' && (
+            <NavLink
+              to="/account/bookings"
+              className={({ isActive }) =>
+                `inline-flex items-center gap-1.5 transition-colors ${
+                  isActive
+                    ? 'text-[var(--sc-ink-primary)] font-semibold'
+                    : 'text-[var(--sc-ink-secondary)] hover:text-[var(--sc-ink-primary)]'
+                }`
+              }
+            >
+              <Ticket className="w-4 h-4" strokeWidth={1.75} />
+              <span className="hidden sm:inline">My Bookings</span>
+            </NavLink>
+          )}
 
           {activeCity && (
             <span className="hidden md:inline-flex items-center gap-1 text-xs font-mono text-[var(--sc-ink-secondary)] bg-[var(--sc-bg-subtle)] px-2.5 py-1 rounded-[var(--sc-radius-xs)]">

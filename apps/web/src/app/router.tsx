@@ -2,6 +2,7 @@ import { createBrowserRouter } from 'react-router-dom';
 import { LoginPage } from '../features/auth/LoginPage';
 import { RegisterPage } from '../features/auth/RegisterPage';
 import { RequireCustomerAuth } from '../features/auth/RequireCustomerAuth';
+import { MyBookingsPage } from '../features/bookings/MyBookingsPage';
 import { BookingConfirmationPage } from '../features/checkout/BookingConfirmationPage';
 import { CheckoutPage } from '../features/checkout/CheckoutPage';
 import { DiscoveryPage } from '../features/discovery/DiscoveryPage';
@@ -28,6 +29,14 @@ export const router = createBrowserRouter([
   {
     path: '/register',
     element: <RegisterPage />,
+  },
+  {
+    path: '/account/bookings',
+    element: (
+      <RequireCustomerAuth>
+        <MyBookingsPage />
+      </RequireCustomerAuth>
+    ),
   },
   {
     path: '/bookings/:bookingId/checkout',

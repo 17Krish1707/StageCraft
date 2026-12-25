@@ -203,6 +203,16 @@ describe('M3 Step 3A3 — Frontend Razorpay Checkout & Booking Confirmation', ()
     expect(shouldResetOrderIdempotencyKey(conflictErr)).toBe(true);
     const key3 = resolveOrderIdempotencyKey(null, genKey);
     expect(key3).toBe('order-key-3');
+
+    // PAYMENT_CONFIG_ERROR (HTTP 500) happens before any PaymentAttempt or provider call;
+    // it must NOT be treated as ambiguous reconciliation.
+    const configErr = new ApiClientError(
+      500,
+      'PAYMENT_CONFIG_ERROR',
+      'RAZORPAY_KEY_ID is not configured.',
+    );
+    expect(isAmbiguousOrderError(configErr)).toBe(false);
+    expect(shouldResetOrderIdempotencyKey(configErr)).toBe(true);
   });
 
   it('ignores stale booking responses after navigating to another booking or unmounting', async () => {

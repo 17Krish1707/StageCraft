@@ -22,6 +22,10 @@ export function isAmbiguousOrderError(error: unknown): boolean {
   if (!(error instanceof ApiClientError)) {
     return true;
   }
+  // PAYMENT_CONFIG_ERROR happens before any PaymentAttempt or provider call is made.
+  if (error.code === 'PAYMENT_CONFIG_ERROR') {
+    return false;
+  }
   if (error.status >= 500) {
     return true;
   }
@@ -37,15 +41,18 @@ export function isManualReconciliationOrderError(error: unknown): boolean {
 }
 
 /**
- * Only a definitive PAYMENT_ORDER_FAILED (no Razorpay order created) or
- * IDEMPOTENCY_KEY_CONFLICT permits generating a new Idempotency-Key.
+ * Only a definitive PAYMENT_ORDER_FAILED (no Razorpay order created),
+ * IDEMPOTENCY_KEY_CONFLICT, or PAYMENT_CONFIG_ERROR (rejected before any
+ * attempt row or provider call) permits generating a new Idempotency-Key.
  * PAYMENT_ORDER_IN_PROGRESS, IDEMPOTENCY_KEY_IN_PROGRESS, PAYMENT_ORDER_UNCERTAIN,
  * and PAYMENT_ORDER_AMBIGUOUS must retain the key.
  */
 export function shouldResetOrderIdempotencyKey(error: unknown): boolean {
   return (
     error instanceof ApiClientError &&
-    (error.code === 'PAYMENT_ORDER_FAILED' || error.code === 'IDEMPOTENCY_KEY_CONFLICT')
+    (error.code === 'PAYMENT_ORDER_FAILED' ||
+      error.code === 'IDEMPOTENCY_KEY_CONFLICT' ||
+      error.code === 'PAYMENT_CONFIG_ERROR')
   );
 }
 

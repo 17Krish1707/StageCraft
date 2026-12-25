@@ -443,16 +443,18 @@ export function CheckoutPage() {
       if (!bookingTrackerRef.current.isCurrentBooking(token)) return;
 
       if (shouldResetOrderIdempotencyKey(err)) {
-        // Definitive PAYMENT_ORDER_FAILED or IDEMPOTENCY_KEY_CONFLICT: clear key so
-        // the next explicit attempt generates a fresh idempotency key.
+        // Definitive PAYMENT_ORDER_FAILED, IDEMPOTENCY_KEY_CONFLICT, or PAYMENT_CONFIG_ERROR:
+        // clear key so the next explicit attempt generates a fresh idempotency key.
         pendingOrderKeyRef.current = null;
         setPaymentTone('error');
         setPaymentMessage(
           err instanceof ApiClientError && err.code === 'IDEMPOTENCY_KEY_CONFLICT'
             ? 'Previous payment request key conflicted. Please click Pay with Razorpay again to start a fresh attempt.'
-            : err instanceof ApiClientError
-              ? err.message
-              : 'Unable to create payment order. Please try again.',
+            : err instanceof ApiClientError && err.code === 'PAYMENT_CONFIG_ERROR'
+              ? 'Online payments are not currently configured on the server. Please try again later.'
+              : err instanceof ApiClientError
+                ? err.message
+                : 'Unable to create payment order. Please try again.',
         );
         return;
       }
