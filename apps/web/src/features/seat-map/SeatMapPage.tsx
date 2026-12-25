@@ -6,6 +6,11 @@ import { Button } from '../../components/ui/Button';
 import { ApiClientError, isAbortError } from '../../lib/api';
 import { fetchPublicEventBySlug } from '../../lib/eventsApi';
 import { formatEventDate, formatShowTime } from '../../lib/format';
+import {
+  attachShowtimeRealtime,
+  createShowtimeSocket,
+  type RealtimeConnectionStatus,
+} from '../../lib/realtimeClient';
 import { createSeatHoldApi, fetchShowSeatsApi, generateHoldIdempotencyKey } from '../../lib/showsApi';
 import type { PublicEventDto } from '../../types/events';
 import type { HoldBookingDto, PublicShowSeatsResponse } from '../../types/shows';
@@ -45,6 +50,8 @@ export function SeatMapPage() {
   const [isSubmittingHold, setIsSubmittingHold] = useState(false);
   const [activeHold, setActiveHold] = useState<HoldBookingDto | null>(null);
   const [remainingMs, setRemainingMs] = useState(0);
+  const [realtimeStatus, setRealtimeStatus] =
+    useState<RealtimeConnectionStatus>('connecting');
 
   // Ref guard prevents duplicate concurrent submissions even on rapid double-clicks.
   const submittingHoldRef = useRef(false);
@@ -67,6 +74,7 @@ export function SeatMapPage() {
     setHoldError(null);
     setLimitWarning(false);
     setSeatsResponse(null);
+    setRealtimeStatus('connecting');
 
     return () => {
       tracker.enterShowtime(undefined);
@@ -153,6 +161,32 @@ export function SeatMapPage() {
 
     return () => controller.abort();
   }, [slug, showId, reloadKey]);
+
+  // Subscribe to public Socket.IO room `show:${showtimeId}` for live invalidation events.
+  // Never sends JWT tokens and never mutates seat state directly from socket payloads.
+  useEffect(() => {
+    if (!slug || !showId || loading || notFound || errorMessage || !event) {
+      return;
+    }
+
+    // Prevent stale subscriptions during navigation before matching event metadata loads.
+    if (event.slug !== slug || !event.showtimes.some((s) => s.id === showId)) {
+      return;
+    }
+
+    const showtimeToken = requestTrackerRef.current.captureShowtimeToken();
+    const socket = createShowtimeSocket();
+
+    return attachShowtimeRealtime({
+      socket,
+      showtimeId: showId,
+      onStatusChange: setRealtimeStatus,
+      onRefresh: () => {
+        void refreshSeatAvailability();
+      },
+      isCurrent: () => requestTrackerRef.current.isCurrentShowtime(showtimeToken),
+    });
+  }, [slug, showId, loading, notFound, errorMessage, event, refreshSeatAvailability]);
 
   // Refresh availability when the user returns to this browser tab.
   useEffect(() => {
@@ -399,14 +433,44 @@ export function SeatMapPage() {
             </div>
           </div>
 
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => void refreshSeatAvailability()}
-            className="self-start md:self-auto"
-          >
-            <RefreshCw className="w-3.5 h-3.5" /> Refresh seats
-          </Button>
+          <div className="flex items-center gap-3 self-start md:self-auto">
+            <span
+              role="status"
+              aria-live="polite"
+              title={
+                realtimeStatus === 'connected'
+                  ? 'Live seat updates are connected'
+                  : realtimeStatus === 'connecting'
+                    ? 'Connecting to live seat updates'
+                    : 'Live updates temporarily unavailable — use Refresh seats anytime'
+              }
+              className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-wider text-[var(--sc-ink-secondary)] px-2.5 py-1 border border-[var(--sc-border-hairline)] bg-[var(--sc-bg-paper)]"
+            >
+              <span
+                aria-hidden="true"
+                className={`w-2 h-2 rounded-full ${
+                  realtimeStatus === 'connected'
+                    ? 'bg-emerald-600'
+                    : realtimeStatus === 'connecting'
+                      ? 'bg-[var(--sc-ink-muted)] animate-pulse'
+                      : 'bg-[var(--sc-accent)]'
+                }`}
+              />
+              {realtimeStatus === 'connected'
+                ? 'Live'
+                : realtimeStatus === 'connecting'
+                  ? 'Connecting'
+                  : 'Reconnecting'}
+            </span>
+
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void refreshSeatAvailability()}
+            >
+              <RefreshCw className="w-3.5 h-3.5" /> Refresh seats
+            </Button>
+          </div>
         </div>
 
         {/* Hold Conflict / Error Banner */}
