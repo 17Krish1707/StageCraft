@@ -21,6 +21,12 @@ export interface RoomAckError {
 
 export type RoomAck = RoomAckSuccess | RoomAckError;
 
+export const SEATS_UPDATED_EVENT = 'seats:updated';
+
+export interface SeatsUpdatedPayload {
+  showtimeId: string;
+}
+
 export function getShowRoomName(showtimeId: string): string {
   return `show:${showtimeId}`;
 }

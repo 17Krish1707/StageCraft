@@ -1,6 +1,10 @@
 import { prisma } from '../../config/prisma.js';
 import { AppError } from '../../shared/errors.js';
 import {
+  emitSeatsUpdatedSafely,
+  type SeatEventPublisher,
+} from '../realtime/seat-events.publisher.js';
+import {
   processVerifiedProviderPayment,
   type PaymentProcessingResult,
 } from './payment-processing.service.js';
@@ -47,6 +51,7 @@ export async function verifyCheckoutPayment(params: {
   razorpaySignature: string;
   client?: RazorpayClient;
   keySecret?: string;
+  seatEventPublisher?: SeatEventPublisher;
 }): Promise<PaymentProcessingResult> {
   const { client, keySecret } = resolveVerificationClient({
     client: params.client,
@@ -59,6 +64,7 @@ export async function verifyCheckoutPayment(params: {
     select: {
       id: true,
       userId: true,
+      showtimeId: true,
       paymentAttempts: {
         where: { providerOrderId: { not: null } },
         orderBy: { createdAt: 'desc' },
@@ -144,10 +150,18 @@ export async function verifyCheckoutPayment(params: {
   }
 
   // 4. Delegate atomic DB state transition to reusable payment-processing service.
-  return processVerifiedProviderPayment({
+  const result = await processVerifiedProviderPayment({
     bookingId: booking.id,
     paymentAttemptId: attempt.id,
     expectedOrderId: attempt.providerOrderId,
     providerPayment: fetchedPayment,
   });
+
+  // Emit strictly AFTER the transaction has committed and ONLY when this call actually
+  // transitioned the booking to CONFIRMED (not ALREADY_CONFIRMED, AUTHORIZED, FAILED, or refunds).
+  if (result.body.outcome === 'CONFIRMED') {
+    await emitSeatsUpdatedSafely(params.seatEventPublisher, booking.showtimeId);
+  }
+
+  return result;
 }

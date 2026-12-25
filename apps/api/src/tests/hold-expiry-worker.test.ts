@@ -195,7 +195,7 @@ describe('M4 Step 4A1 — PostgreSQL Hold Expiry Worker', () => {
     await setBookingAndSeatsExpiry(hold.id, '2016-01-01T00:00:00.000Z');
 
     const result = await expireBookingHold(hold.id);
-    expect(result).toEqual({ outcome: 'expired', releasedSeats: 2 });
+    expect(result).toEqual({ outcome: 'expired', releasedSeats: 2, showtimeId });
 
     const bookingAfter = await prisma.booking.findUnique({ where: { id: hold.id } });
     expect(bookingAfter?.status).toBe('EXPIRED');
@@ -270,7 +270,7 @@ describe('M4 Step 4A1 — PostgreSQL Hold Expiry Worker', () => {
     const holdB = await createHold(customerBToken, [seatIds[4]]);
 
     const result = await expireBookingHold(holdA.id);
-    expect(result).toEqual({ outcome: 'expired', releasedSeats: 1 });
+    expect(result).toEqual({ outcome: 'expired', releasedSeats: 1, showtimeId });
 
     // A's booking becomes EXPIRED, and its historical booking_items remain intact.
     const bookingAAfter = await prisma.booking.findUnique({ where: { id: holdA.id } });
@@ -467,7 +467,7 @@ describe('M4 Step 4A1 — PostgreSQL Hold Expiry Worker', () => {
     await seatLocker;
 
     const result = await workerPromise;
-    expect(result).toEqual({ outcome: 'expired', releasedSeats: 1 });
+    expect(result).toEqual({ outcome: 'expired', releasedSeats: 1, showtimeId });
 
     const bookingAfter = await prisma.booking.findUnique({ where: { id: hold.id } });
     expect(bookingAfter?.status).toBe('EXPIRED');
@@ -510,7 +510,7 @@ describe('M4 Step 4A1 — PostgreSQL Hold Expiry Worker', () => {
 
     // Retry succeeds cleanly after the transient error
     const retryResult = await expireBookingHold(hold.id);
-    expect(retryResult).toEqual({ outcome: 'expired', releasedSeats: 2 });
+    expect(retryResult).toEqual({ outcome: 'expired', releasedSeats: 2, showtimeId });
     const bookingAfterRetry = await prisma.booking.findUnique({ where: { id: hold.id } });
     expect(bookingAfterRetry?.status).toBe('EXPIRED');
   });
@@ -564,7 +564,7 @@ describe('M4 Step 4A1 — PostgreSQL Hold Expiry Worker', () => {
     `;
 
     const secondResult = await expireBookingHold(holdA.id);
-    expect(secondResult).toEqual({ outcome: 'expired', releasedSeats: 2 });
+    expect(secondResult).toEqual({ outcome: 'expired', releasedSeats: 2, showtimeId });
 
     const bookingAAfter = await prisma.booking.findUnique({ where: { id: holdA.id } });
     expect(bookingAAfter?.status).toBe('EXPIRED');

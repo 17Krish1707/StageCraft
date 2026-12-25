@@ -1,8 +1,13 @@
 import { prisma } from '../../config/prisma.js';
 import type { BookingStatus, Prisma } from '../../generated/prisma/client.js';
+import {
+  emitSeatsUpdatedSafely,
+  type SeatEventPublisher,
+} from '../realtime/seat-events.publisher.js';
 
 export interface HoldExpiryWorkerOptions {
   batchSize?: number;
+  seatEventPublisher?: SeatEventPublisher;
   onBookingError?: (info: { bookingId: string; message: string }) => void;
 }
 
@@ -17,6 +22,7 @@ export interface HoldExpiryBatchSummary {
 export interface ExpireBookingHoldResult {
   outcome: 'expired' | 'skipped';
   releasedSeats: number;
+  showtimeId?: string;
 }
 
 interface CandidateBookingRow {
@@ -25,6 +31,7 @@ interface CandidateBookingRow {
 
 interface LockedBookingRow {
   id: string;
+  showtime_id: string;
   status: BookingStatus;
   expires_at: Date;
 }
@@ -59,6 +66,7 @@ export async function expireBookingHold(
     const lockedBookings = await tx.$queryRaw<LockedBookingRow[]>`
       SELECT
         id,
+        showtime_id,
         status,
         expires_at
       FROM bookings
@@ -163,7 +171,11 @@ export async function expireBookingHold(
       await hooks.beforeCommit(tx);
     }
 
-    return { outcome: 'expired', releasedSeats };
+    return {
+      outcome: 'expired',
+      releasedSeats,
+      showtimeId: booking.showtime_id,
+    };
   });
 }
 
@@ -199,6 +211,10 @@ export async function runHoldExpiryBatch(
       if (result.outcome === 'expired') {
         summary.expired += 1;
         summary.releasedSeats += result.releasedSeats;
+        // Emit strictly AFTER expireBookingHold() has committed and only when seats were released.
+        if (result.releasedSeats > 0 && result.showtimeId) {
+          await emitSeatsUpdatedSafely(options.seatEventPublisher, result.showtimeId);
+        }
       } else {
         summary.skipped += 1;
       }
@@ -243,6 +259,7 @@ export function startHoldExpiryWorker(
       try {
         const summary = await runHoldExpiryBatch({
           batchSize: options.batchSize,
+          seatEventPublisher: options.seatEventPublisher,
           onBookingError: options.onBookingError,
         });
         options.onBatch?.(summary);

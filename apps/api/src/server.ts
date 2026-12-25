@@ -3,10 +3,23 @@ import { createApp } from './app.js';
 import { env } from './config/env.js';
 import { disconnectPrisma } from './config/prisma.js';
 import { createRealtimeServer } from './modules/realtime/realtime.server.js';
+import {
+  createSocketIOSeatEventPublisher,
+  NOOP_SEAT_EVENT_PUBLISHER,
+  type SeatEventPublisher,
+} from './modules/realtime/seat-events.publisher.js';
 
-const app = createApp();
+const publisherRef: { current: SeatEventPublisher } = {
+  current: NOOP_SEAT_EVENT_PUBLISHER,
+};
+const app = createApp({
+  seatEventPublisher: {
+    publishSeatsUpdated: (showtimeId) => publisherRef.current.publishSeatsUpdated(showtimeId),
+  },
+});
 const server = http.createServer(app);
 const realtime = createRealtimeServer(server);
+publisherRef.current = createSocketIOSeatEventPublisher(realtime.io);
 
 async function start(): Promise<void> {
   await realtime.connectRedis();

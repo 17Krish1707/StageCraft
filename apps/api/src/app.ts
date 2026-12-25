@@ -5,15 +5,20 @@ import helmet from 'helmet';
 import { env } from './config/env.js';
 import { adminRouter } from './modules/admin/admin.routes.js';
 import { authRouter } from './modules/auth/auth.routes.js';
-import { bookingsRouter } from './modules/bookings/bookings.routes.js';
+import { createBookingsRouter } from './modules/bookings/bookings.routes.js';
 import { eventsRouter } from './modules/events/events.routes.js';
 import { healthRouter } from './modules/health/health.routes.js';
 import { organizerRouter } from './modules/organizer/organizer.routes.js';
-import { webhooksRouter } from './modules/payments/webhooks.routes.js';
-import { showsRouter } from './modules/shows/shows.routes.js';
+import { createWebhooksRouter } from './modules/payments/webhooks.routes.js';
+import type { SeatEventPublisher } from './modules/realtime/seat-events.publisher.js';
+import { createShowsRouter } from './modules/shows/shows.routes.js';
 import { errorHandler, notFoundHandler } from './shared/errors.js';
 
-export function createApp() {
+export interface CreateAppOptions {
+  seatEventPublisher?: SeatEventPublisher;
+}
+
+export function createApp(options: CreateAppOptions = {}) {
   const app = express();
 
   const allowedOrigins = env.CORS_ORIGIN.split(',')
@@ -39,15 +44,21 @@ export function createApp() {
 
   // Webhook routes MUST mount before global express.json() so HMAC verification
   // receives the exact raw request-body bytes.
-  app.use('/api/webhooks', webhooksRouter);
+  app.use(
+    '/api/webhooks',
+    createWebhooksRouter({ seatEventPublisher: options.seatEventPublisher }),
+  );
 
   app.use(express.json());
 
   app.use('/api/health', healthRouter);
   app.use('/api/auth', authRouter);
   app.use('/api/events', eventsRouter);
-  app.use('/api/shows', showsRouter);
-  app.use('/api/bookings', bookingsRouter);
+  app.use('/api/shows', createShowsRouter({ seatEventPublisher: options.seatEventPublisher }));
+  app.use(
+    '/api/bookings',
+    createBookingsRouter({ seatEventPublisher: options.seatEventPublisher }),
+  );
   app.use('/api/organizer', organizerRouter);
   app.use('/api/admin', adminRouter);
 

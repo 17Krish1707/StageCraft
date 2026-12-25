@@ -8,6 +8,10 @@ import type {
 } from '../../generated/prisma/client.js';
 import { AppError } from '../../shared/errors.js';
 import {
+  emitSeatsUpdatedSafely,
+  type SeatEventPublisher,
+} from '../realtime/seat-events.publisher.js';
+import {
   processVerifiedProviderPayment,
   type PaymentProcessingResult,
 } from './payment-processing.service.js';
@@ -508,6 +512,7 @@ export async function handleRazorpayWebhook(params: {
   client?: RazorpayClient;
   webhookSecret?: string;
   processor?: PaymentProcessorFn;
+  seatEventPublisher?: SeatEventPublisher;
 }): Promise<WebhookHandlingResult> {
   const { rawBody, signatureHeader, eventIdHeader } = params;
   const { webhookSecret } = resolveWebhookDependencies({
@@ -619,6 +624,11 @@ export async function handleRazorpayWebhook(params: {
       providerOrderId: true,
       amountMinor: true,
       currencyCode: true,
+      booking: {
+        select: {
+          showtimeId: true,
+        },
+      },
     },
   });
 
@@ -718,7 +728,7 @@ export async function handleRazorpayWebhook(params: {
 
   // Single atomic transaction: claim webhook event + execute payment/booking state transition.
   // Any thrown error rolls back BOTH the event claim and all business changes.
-  return prisma.$transaction(async (tx) => {
+  const txResult = await prisma.$transaction(async (tx) => {
     // Lock step 1: Webhook event claim
     const claimedEventId = await claimWebhookEvent(tx, {
       providerEventId,
@@ -781,4 +791,15 @@ export async function handleRazorpayWebhook(params: {
       },
     };
   });
+
+  // Emit strictly AFTER the outer transaction commits, and ONLY when a new webhook event
+  // actually transitioned the booking to CONFIRMED.
+  if (
+    txResult.body.outcome === 'PROCESSED' &&
+    txResult.body.paymentOutcome === 'CONFIRMED'
+  ) {
+    await emitSeatsUpdatedSafely(params.seatEventPublisher, attempt.booking.showtimeId);
+  }
+
+  return txResult;
 }

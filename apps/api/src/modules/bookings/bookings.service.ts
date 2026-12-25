@@ -8,6 +8,10 @@ import type {
 } from '../../generated/prisma/client.js';
 import { AppError } from '../../shared/errors.js';
 import {
+  emitSeatsUpdatedSafely,
+  type SeatEventPublisher,
+} from '../realtime/seat-events.publisher.js';
+import {
   HOLD_DURATION_SECONDS,
   type CustomerBookingDetailDto,
   type CustomerBookingListResponse,
@@ -150,12 +154,15 @@ export async function acquireSeatHold(params: {
   showId: string;
   seatIds: string[];
   idempotencyKey: string;
+  seatEventPublisher?: SeatEventPublisher;
 }): Promise<BookingOperationResult> {
   const { userId, showId, idempotencyKey } = params;
   const sortedSeatIds = [...params.seatIds].sort();
   const requestHash = hashCanonical({ showId, seatIds: sortedSeatIds });
 
-  return prisma.$transaction(async (tx) => {
+  let createdNewHold = false;
+
+  const result = await prisma.$transaction(async (tx) => {
     const claim = await claimOrReplayIdempotency(tx, {
       userId,
       scope: 'HOLD_CREATE',
@@ -320,8 +327,17 @@ export async function acquireSeatHold(params: {
       },
     };
 
+    createdNewHold = true;
     return saveIdempotencyOutcome(tx, claimId, 201, responseBody);
   });
+
+  // Emit strictly AFTER the transaction has committed and only for a newly created hold
+  // (never for idempotent replays or rejected outcomes).
+  if (createdNewHold) {
+    await emitSeatsUpdatedSafely(params.seatEventPublisher, showId);
+  }
+
+  return result;
 }
 
 /**
@@ -332,10 +348,14 @@ export async function acquireSeatHold(params: {
 export async function releasePendingHold(params: {
   userId: string;
   bookingId: string;
+  seatEventPublisher?: SeatEventPublisher;
 }): Promise<BookingOperationResult> {
   const { userId, bookingId } = params;
 
-  return prisma.$transaction(async (tx) => {
+  let committedShowtimeId: string | null = null;
+  let committedReleasedCount = 0;
+
+  const result = await prisma.$transaction(async (tx) => {
     const bookingRows = await tx.$queryRaw<LockedBookingRow[]>`
       SELECT
         id,
@@ -436,6 +456,9 @@ export async function releasePendingHold(params: {
       WHERE id = ${booking.id}::uuid
     `;
 
+    committedShowtimeId = booking.showtime_id;
+    committedReleasedCount = releasedSeatCount;
+
     return {
       status: 200,
       body: {
@@ -447,6 +470,13 @@ export async function releasePendingHold(params: {
       },
     };
   });
+
+  // Emit strictly AFTER the transaction has committed and only when seats were actually released.
+  if (committedShowtimeId && committedReleasedCount > 0) {
+    await emitSeatsUpdatedSafely(params.seatEventPublisher, committedShowtimeId);
+  }
+
+  return result;
 }
 
 export async function listCustomerBookings(

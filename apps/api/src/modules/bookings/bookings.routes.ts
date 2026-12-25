@@ -10,13 +10,15 @@ import {
 } from './bookings.schema.js';
 import { createOrReconcilePaymentOrder } from '../payments/payment-orders.service.js';
 import { verifyCheckoutPayment } from '../payments/payment-verification.service.js';
+import type { SeatEventPublisher } from '../realtime/seat-events.publisher.js';
 import {
   getCustomerBookingById,
   listCustomerBookings,
   releasePendingHold,
 } from './bookings.service.js';
 
-export const bookingsRouter = Router();
+export function createBookingsRouter(options: { seatEventPublisher?: SeatEventPublisher } = {}) {
+  const bookingsRouter = Router();
 
 bookingsRouter.use(requireAuth, requireRole('CUSTOMER'));
 
@@ -123,6 +125,7 @@ bookingsRouter.post('/:bookingId/payments/verify', async (req, res, next) => {
       razorpayOrderId: bodyParsed.data.razorpay_order_id,
       razorpayPaymentId: bodyParsed.data.razorpay_payment_id,
       razorpaySignature: bodyParsed.data.razorpay_signature,
+      seatEventPublisher: options.seatEventPublisher,
     });
 
     res.status(result.status).json(result.body);
@@ -146,6 +149,7 @@ bookingsRouter.delete('/:bookingId/hold', async (req, res, next) => {
     const result = await releasePendingHold({
       userId: req.auth.userId,
       bookingId: paramParsed.data.bookingId,
+      seatEventPublisher: options.seatEventPublisher,
     });
 
     res.status(result.status).json(result.body);
@@ -153,3 +157,8 @@ bookingsRouter.delete('/:bookingId/hold', async (req, res, next) => {
     next(error);
   }
 });
+
+  return bookingsRouter;
+}
+
+export const bookingsRouter = createBookingsRouter();
