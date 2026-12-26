@@ -7,7 +7,7 @@ import { adminRouter } from './modules/admin/admin.routes.js';
 import { createAuthRouter } from './modules/auth/auth.routes.js';
 import { createBookingsRouter } from './modules/bookings/bookings.routes.js';
 import { eventsRouter } from './modules/events/events.routes.js';
-import { healthRouter } from './modules/health/health.routes.js';
+import { createHealthRouter, type ReadinessStatus } from './modules/health/health.routes.js';
 import { organizerRouter } from './modules/organizer/organizer.routes.js';
 import { createWebhooksRouter } from './modules/payments/webhooks.routes.js';
 import type { SeatEventPublisher } from './modules/realtime/seat-events.publisher.js';
@@ -25,6 +25,9 @@ export interface CreateAppOptions {
   rateLimitStore?: RateLimitStore;
   rateLimitPolicies?: Partial<RateLimitPolicies>;
   trustProxyHops?: number;
+  getReadiness?: () => ReadinessStatus;
+  checkDatabase?: () => Promise<boolean>;
+  nodeEnv?: 'development' | 'test' | 'production';
 }
 
 export function createApp(options: CreateAppOptions = {}) {
@@ -70,7 +73,14 @@ export function createApp(options: CreateAppOptions = {}) {
 
   app.use(express.json());
 
-  app.use('/api/health', healthRouter);
+  app.use(
+    '/api/health',
+    createHealthRouter({
+      getReadiness: options.getReadiness,
+      checkDatabase: options.checkDatabase,
+      nodeEnv: options.nodeEnv,
+    }),
+  );
   app.use(
     '/api/auth',
     createAuthRouter({

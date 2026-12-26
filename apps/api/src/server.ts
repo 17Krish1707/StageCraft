@@ -21,6 +21,12 @@ const app = createApp({
     publishSeatsUpdated: (showtimeId) => publisherRef.current.publishSeatsUpdated(showtimeId),
   },
   rateLimitStore,
+  getReadiness: () => ({
+    realtimeAdapter: realtime.getAdapterMode(),
+    realtimeRedisReady: realtime.isRedisReady(),
+    rateLimitStore: rateLimitStore.getMode(),
+    rateLimitRedisReady: rateLimitStore.isReady(),
+  }),
 });
 const server = http.createServer(app);
 const realtime = createRealtimeServer(server);
@@ -28,6 +34,17 @@ publisherRef.current = createSocketIOSeatEventPublisher(realtime.io);
 
 async function start(): Promise<void> {
   await Promise.all([realtime.connectRedis(), rateLimitStore.connect()]);
+
+  if (
+    env.NODE_ENV === 'production' &&
+    (!realtime.isRedisReady() || !rateLimitStore.isReady())
+  ) {
+    console.error(
+      `[startup] Fatal: Redis is required in production (realtimeAdapter=${realtime.getAdapterMode()}, realtimeRedisReady=${realtime.isRedisReady()}, rateLimitStore=${rateLimitStore.getMode()}, rateLimitRedisReady=${rateLimitStore.isReady()}). Refusing to start in degraded in-memory mode.`,
+    );
+    await Promise.allSettled([realtime.close(), rateLimitStore.close(), disconnectPrisma()]);
+    process.exit(1);
+  }
 
   server.listen(env.API_PORT, () => {
     console.log(

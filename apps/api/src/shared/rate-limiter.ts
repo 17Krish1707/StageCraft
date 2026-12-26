@@ -24,6 +24,7 @@ export interface RateLimitResult {
 export interface RateLimitStore {
   consume(params: RateLimitConsumeParams): Promise<RateLimitResult>;
   getMode(): RateLimitStoreMode;
+  isReady(): boolean;
   connect(): Promise<RateLimitStoreMode>;
   close(): Promise<void>;
 }
@@ -242,6 +243,8 @@ export interface CreateRateLimitStoreOptions {
   retryMaxMs?: number;
   /** Optional clock override strictly for deterministic tests. */
   nowFn?: () => number;
+  /** When true (default in production), fail closed with 503 instead of using memory fallback. */
+  requireRedis?: boolean;
   onModeChange?: (mode: RateLimitStoreMode, reason?: string) => void;
 }
 
@@ -268,6 +271,7 @@ export function createRateLimitStore(
   const connectTimeoutMs = options.connectTimeoutMs ?? 3_000;
   const retryBaseMs = options.retryBaseMs ?? 1_000;
   const retryMaxMs = options.retryMaxMs ?? 30_000;
+  const requireRedis = options.requireRedis ?? env.NODE_ENV === 'production';
   const hasNowOverride = typeof options.nowFn === 'function';
   const nowFn = options.nowFn ?? Date.now;
 
@@ -287,9 +291,15 @@ export function createRateLimitStore(
   function logFallbackOnce(reason: string): void {
     if (!fallbackWarned) {
       fallbackWarned = true;
-      console.warn(
-        `[rate-limit] Redis unavailable; using per-process in-memory fallback (${reason}). Limits are not globally shared across API instances while in fallback mode.`,
-      );
+      if (requireRedis) {
+        console.error(
+          `[rate-limit] Redis unavailable in fail-closed mode (${reason}). Rate-limited requests will return 503 until Redis reconnects.`,
+        );
+      } else {
+        console.warn(
+          `[rate-limit] Redis unavailable; using per-process in-memory fallback (${reason}). Limits are not globally shared across API instances while in fallback mode.`,
+        );
+      }
       options.onModeChange?.('memory', reason);
     }
   }
@@ -424,6 +434,14 @@ export function createRateLimitStore(
       }
     }
 
+    if (requireRedis) {
+      throw new AppError(
+        503,
+        'RATE_LIMITER_UNAVAILABLE',
+        'Rate limiting service is temporarily unavailable. Please try again shortly.',
+      );
+    }
+
     return memoryStore.consume(params);
   }
 
@@ -452,6 +470,7 @@ export function createRateLimitStore(
   return {
     consume,
     getMode: () => mode,
+    isReady: () => mode === 'redis' && Boolean(client?.isReady),
     connect,
     close,
   };

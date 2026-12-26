@@ -223,6 +223,7 @@ describe('M4 Step 4A3 — Redis-backed Sliding-Window Rate Limiting', () => {
         throw new Error('secret internal redis password leaked here');
       },
       getMode: () => 'memory',
+      isReady: () => false,
       connect: async () => 'memory',
       close: async () => {},
     };

@@ -24,6 +24,7 @@ export interface RealtimeServerOptions {
 export interface RealtimeServerHandle {
   io: SocketIOServer;
   getAdapterMode: () => RealtimeAdapterMode;
+  isRedisReady: () => boolean;
   connectRedis: () => Promise<RealtimeAdapterMode>;
   close: () => Promise<void>;
 }
@@ -316,6 +317,8 @@ export function createRealtimeServer(
   return {
     io,
     getAdapterMode: () => adapterMode,
+    isRedisReady: () =>
+      adapterMode === 'redis' && Boolean(pubClient?.isReady && subClient?.isReady),
     connectRedis,
     close,
   };
