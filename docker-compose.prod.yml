@@ -9,7 +9,7 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     networks:
-      - stagecraft_internal
+      - stagecraft_backend
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER must be set}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
@@ -28,7 +28,7 @@ services:
     image: redis:7-alpine
     restart: unless-stopped
     networks:
-      - stagecraft_internal
+      - stagecraft_backend
     command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD must be set}"]
     environment:
       REDISCLI_AUTH: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
@@ -47,7 +47,7 @@ services:
       target: migrator
     restart: "no"
     networks:
-      - stagecraft_internal
+      - stagecraft_backend
     depends_on:
       postgres:
         condition: service_healthy
@@ -63,7 +63,8 @@ services:
     restart: unless-stopped
     stop_grace_period: 30s
     networks:
-      - stagecraft_internal
+      - stagecraft_ingress
+      - stagecraft_backend
     depends_on:
       postgres:
         condition: service_healthy
@@ -111,7 +112,7 @@ services:
     restart: unless-stopped
     stop_grace_period: 30s
     networks:
-      - stagecraft_internal
+      - stagecraft_backend
     depends_on:
       postgres:
         condition: service_healthy
@@ -140,7 +141,7 @@ services:
     restart: unless-stopped
     stop_grace_period: 30s
     networks:
-      - stagecraft_internal
+      - stagecraft_backend
     depends_on:
       postgres:
         condition: service_healthy
@@ -166,12 +167,10 @@ services:
       target: runner
     restart: unless-stopped
     networks:
-      - stagecraft_internal
+      - stagecraft_ingress
     depends_on:
       api:
         condition: service_healthy
-    ports:
-      - "127.0.0.1:${WEB_PORT:-8080}:80"
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/ >/dev/null || exit 1"]
       interval: 10s
@@ -184,9 +183,50 @@ services:
         max-size: "10m"
         max-file: "5"
 
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    networks:
+      - stagecraft_ingress
+    depends_on:
+      api:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+      - "${HTTPS_PORT:-443}:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:?DOMAIN must be set}
+      CADDY_EMAIL: ${CADDY_EMAIL:?CADDY_EMAIL must be set}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - stagecraft_caddy_data:/data
+      - stagecraft_caddy_config:/config
+    healthcheck:
+      test: ["CMD-SHELL", "caddy version >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
 networks:
-  stagecraft_internal:
+  # Public-facing edge network: ONLY caddy, web, and api.
+  stagecraft_ingress:
+    driver: bridge
+  # Private backend network: api, postgres, redis, migrate, hold-worker, refund-worker.
+  # Caddy is intentionally NOT attached to this network.
+  # Not marked `internal: true` because refund-worker requires outbound HTTPS to Razorpay.
+  stagecraft_backend:
     driver: bridge
 
 volumes:
   stagecraft_prod_pgdata:
+  stagecraft_caddy_data:
+  stagecraft_caddy_config:

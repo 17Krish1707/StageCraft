@@ -1,0 +1,32 @@
+{
+	# Required email for Let's Encrypt certificate expiry notices (set CADDY_EMAIL in .env.production).
+	email {$CADDY_EMAIL}
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Frame-Options "SAMEORIGIN"
+		-Server
+	}
+
+	# Route REST API (including webhooks & health checks) directly to api:4000.
+	# Caddy automatically sets X-Forwarded-For, X-Forwarded-Proto, and X-Forwarded-Host.
+	handle /api/* {
+		reverse_proxy api:4000
+	}
+
+	# Route Socket.IO polling & WebSocket upgrades directly to api:4000.
+	# Caddy supports WebSocket upgrades automatically.
+	handle /socket.io/* {
+		reverse_proxy api:4000
+	}
+
+	# Route all remaining requests to the static React SPA served by Nginx.
+	handle {
+		reverse_proxy web:80
+	}
+}
