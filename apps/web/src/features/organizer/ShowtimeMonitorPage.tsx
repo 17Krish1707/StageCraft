@@ -207,6 +207,17 @@ export function ShowtimeMonitorPage() {
     [monitor?.seats],
   );
 
+  const sectionLabels = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const seat of monitor?.seats ?? []) {
+      const existing = map.get(seat.section);
+      if (existing === undefined || seat.y < existing) {
+        map.set(seat.section, seat.y);
+      }
+    }
+    return Array.from(map.entries());
+  }, [monitor?.seats]);
+
   const statusPill = useMemo(() => {
     if (!isRealtimeEligible) {
       return {
@@ -401,13 +412,23 @@ export function ShowtimeMonitorPage() {
                   <span className="w-3 h-3 border border-[#8a857c] bg-[#c7c2b8] inline-block" />
                   Booked
                 </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-3 h-3 border-2 border-[#1d4ed8] bg-white inline-block" />
+                  Accessible
+                </span>
               </div>
             </div>
 
-            <div className="border border-[var(--sc-border-hairline)] bg-[var(--sc-bg-canvas)] overflow-x-auto p-4">
+            <div className="border border-[var(--sc-border-hairline)] bg-[var(--sc-bg-canvas)] overflow-x-auto p-2.5 sm:p-4">
+              {svgBounds.width > 760 && (
+                <p className="sm:hidden text-[10px] font-mono text-[var(--sc-ink-muted)] mb-2 flex items-center justify-between">
+                  <span>Scroll horizontally to view full floorplan</span>
+                  <span aria-hidden="true">↔</span>
+                </p>
+              )}
               <svg
                 viewBox={`0 0 ${svgBounds.width} ${svgBounds.height}`}
-                className="w-full min-w-[540px] h-auto block"
+                className={`w-full h-auto block ${svgBounds.width > 760 ? 'min-w-[560px]' : ''}`}
                 role="img"
                 aria-label="Read-only showtime seat inventory map"
               >
@@ -430,6 +451,18 @@ export function ShowtimeMonitorPage() {
                 >
                   STAGE
                 </text>
+                {sectionLabels.map(([sectionName, minY]) => (
+                  <text
+                    key={sectionName}
+                    x={24}
+                    y={minY - 22}
+                    fill="#5c5953"
+                    fontSize="10"
+                    fontFamily="JetBrains Mono, monospace"
+                  >
+                    {sectionName.toUpperCase()}
+                  </text>
+                ))}
                 {monitor.seats.map((seat) => (
                   <g key={seat.showSeatId}>
                     <title>

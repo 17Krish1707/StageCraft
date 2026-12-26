@@ -7,31 +7,28 @@ export function SiteFooter() {
         <div>
           <p className="font-editorial text-2xl text-[var(--sc-ink-primary)]">Stagecraft</p>
           <p className="mt-2 text-sm text-[var(--sc-ink-secondary)] max-w-xs leading-relaxed">
-            An editorial live-performance ticketing platform built around architectural seat maps and deterministic concurrency.
+            Curated live performances, architectural seat maps, and verified ticket booking across Indian venues.
           </p>
         </div>
 
         <div className="text-sm space-y-2">
           <p className="text-[11px] font-mono uppercase tracking-[0.14em] text-[var(--sc-ink-muted)]">
-            Programme
+            Explore
           </p>
           <ul className="space-y-1.5 text-[var(--sc-ink-secondary)]">
             <li>
-              <Link to="/" className="hover:text-[var(--sc-ink-primary)]">
-                All Performances
+              <Link to="/" className="hover:text-[var(--sc-ink-primary)] transition-colors">
+                Programme
               </Link>
             </li>
             <li>
-              <Link to="/events/tansen-in-blue-midnight-ragas" className="hover:text-[var(--sc-ink-primary)]">
-                Featured: Tansen in Blue
+              <Link to="/account/bookings" className="hover:text-[var(--sc-ink-primary)] transition-colors">
+                My Bookings
               </Link>
             </li>
             <li>
-              <Link
-                to="/events/tansen-in-blue-midnight-ragas/shows/show_01/seats"
-                className="hover:text-[var(--sc-ink-primary)]"
-              >
-                Interactive Seat Map Prototype
+              <Link to="/organizer" className="hover:text-[var(--sc-ink-primary)] transition-colors">
+                Organizer Console
               </Link>
             </li>
           </ul>
@@ -39,11 +36,20 @@ export function SiteFooter() {
 
         <div className="text-sm space-y-2">
           <p className="text-[11px] font-mono uppercase tracking-[0.14em] text-[var(--sc-ink-muted)]">
-            Milestone 1 Status
+            Box Office
           </p>
-          <p className="text-[var(--sc-ink-secondary)] leading-relaxed">
-            Frontend foundation with typed mock data. Backend holds, PostgreSQL row locking, Redis, and Socket.IO arrive in Milestones 2–4.
-          </p>
+          <ul className="space-y-1.5 text-[var(--sc-ink-secondary)]">
+            <li>
+              <Link to="/login" className="hover:text-[var(--sc-ink-primary)] transition-colors">
+                Sign in
+              </Link>
+            </li>
+            <li>
+              <Link to="/register" className="hover:text-[var(--sc-ink-primary)] transition-colors">
+                Create Account
+              </Link>
+            </li>
+          </ul>
         </div>
       </div>
 

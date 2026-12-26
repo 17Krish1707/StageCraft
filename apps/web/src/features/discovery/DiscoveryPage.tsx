@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertCircle, ArrowUpRight, Calendar, MapPin, RefreshCw, Search, X } from 'lucide-react';
 import { PageShell } from '../../components/layout/PageShell';
@@ -12,14 +12,25 @@ import { formatEventDate, formatINR, formatShowTime } from '../../lib/format';
 import type { PaginationMeta, PublicEventDto } from '../../types/events';
 
 const CITIES: CityName[] = ['All Cities', 'Mumbai', 'Bengaluru', 'New Delhi', 'Kolkata'];
-const CATEGORIES: EventCategory[] = [
-  'All',
-  'Classical & Jazz',
-  'Theater',
-  'Indie Live',
-  'Talks & Essays',
-];
 const PAGE_LIMIT = 12;
+const CATEGORY_SCAN_LIMIT = 50;
+
+function mergeUniqueCategories(sources: Iterable<string>): EventCategory[] {
+  const seen = new Map<string, string>();
+  for (const raw of sources) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (key === 'all') continue;
+    if (!seen.has(key)) {
+      seen.set(key, trimmed);
+    }
+  }
+  const sorted = Array.from(seen.values()).sort((a, b) =>
+    a.localeCompare(b, undefined, { sensitivity: 'base' }),
+  );
+  return ['All', ...sorted];
+}
 
 function getPriceRangeLabel(event: PublicEventDto): string {
   const priced = event.showtimes.filter(
@@ -41,6 +52,7 @@ export function DiscoveryPage() {
   const [reloadKey, setReloadKey] = useState(0);
 
   const [events, setEvents] = useState<PublicEventDto[]>([]);
+  const [catalogCategories, setCatalogCategories] = useState<string[]>([]);
   const [pagination, setPagination] = useState<PaginationMeta>({
     page: 1,
     limit: PAGE_LIMIT,
@@ -49,6 +61,29 @@ export function DiscoveryPage() {
   });
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchPublicEvents({ page: 1, limit: CATEGORY_SCAN_LIMIT }, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        setCatalogCategories(res.events.map((event) => event.category));
+      })
+      .catch((err: unknown) => {
+        if (isAbortError(err)) return;
+      });
+    return () => controller.abort();
+  }, [reloadKey]);
+
+  const categories = useMemo(
+    () =>
+      mergeUniqueCategories([
+        ...catalogCategories,
+        ...events.map((event) => event.category),
+        ...(selectedCategory !== 'All' ? [selectedCategory] : []),
+      ]),
+    [catalogCategories, events, selectedCategory],
+  );
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -136,14 +171,14 @@ export function DiscoveryPage() {
 
             {/* City & Search Controls */}
             <div className="flex flex-col sm:flex-row gap-3 w-full lg:w-auto">
-              <label className="relative flex-1 sm:w-64">
+              <label className="relative flex-1 sm:w-72">
                 <span className="sr-only">Search events or venues</span>
                 <Search className="w-4 h-4 text-[var(--sc-ink-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="search"
                   value={searchQuery}
                   onChange={(e) => handleSearchChange(e.target.value)}
-                  placeholder="Search performance, venue, or city..."
+                  placeholder="Search events, venues, cities…"
                   className="w-full pl-9 pr-8 py-2.5 text-sm bg-[var(--sc-bg-canvas)] border border-[var(--sc-border-hairline)] rounded-[var(--sc-radius-sm)] text-[var(--sc-ink-primary)] placeholder:text-[var(--sc-ink-muted)] focus:border-[var(--sc-border-strong)] focus:outline-none"
                 />
                 {searchQuery && (
@@ -179,9 +214,9 @@ export function DiscoveryPage() {
           <div
             role="tablist"
             aria-label="Event categories"
-            className="mt-7 flex items-center gap-2 overflow-x-auto pb-1"
+            className="mt-7 flex flex-wrap items-center gap-2"
           >
-            {CATEGORIES.map((category) => {
+            {categories.map((category) => {
               const active = selectedCategory === category;
               return (
                 <button
@@ -189,7 +224,7 @@ export function DiscoveryPage() {
                   role="tab"
                   aria-selected={active}
                   onClick={() => handleCategoryChange(category)}
-                  className={`px-3.5 py-1.5 text-xs font-medium whitespace-nowrap rounded-[var(--sc-radius-xs)] border transition-colors cursor-pointer ${
+                  className={`px-3.5 py-1.5 text-xs font-medium whitespace-nowrap rounded-[var(--sc-radius-xs)] border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sc-accent)] focus-visible:ring-offset-1 ${
                     active
                       ? 'bg-[var(--sc-bg-ink)] text-[var(--sc-ink-inverse)] border-[var(--sc-bg-ink)]'
                       : 'bg-transparent text-[var(--sc-ink-secondary)] border-[var(--sc-border-hairline)] hover:border-[var(--sc-border-strong)] hover:text-[var(--sc-ink-primary)]'
@@ -257,6 +292,7 @@ export function DiscoveryPage() {
                   <div className="lg:col-span-7 relative min-h-[280px] sm:min-h-[380px] overflow-hidden border-b lg:border-b-0 lg:border-r border-[var(--sc-border-hairline)]">
                     <EditorialImage
                       alt={leadEvent.title}
+                      category={leadEvent.category}
                       className="w-full h-full absolute inset-0"
                     />
                   </div>
@@ -360,6 +396,7 @@ export function DiscoveryPage() {
                         >
                           <EditorialImage
                             alt={event.title}
+                            category={event.category}
                             className="w-full h-full"
                           />
                         </Link>

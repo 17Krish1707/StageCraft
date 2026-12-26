@@ -96,7 +96,7 @@ test.describe.serial('StageCraft M6.4C — End-to-End Scenarios', () => {
     await loginViaUi(orgPage, ORG_EMAIL, ORG_PASSWORD);
 
     // Navigate to Venues & create a venue
-    await orgPage.getByRole('link', { name: 'Organizer' }).click();
+    await orgPage.getByRole('link', { name: 'Organizer', exact: true }).click();
     await orgPage.getByRole('link', { name: 'Venues', exact: true }).first().click();
     await orgPage.getByRole('button', { name: 'New Venue' }).first().click();
     await orgPage.getByLabel('Venue Name').fill(VENUE_NAME);
@@ -152,7 +152,10 @@ test.describe.serial('StageCraft M6.4C — End-to-End Scenarios', () => {
     await expect(orgPage.getByText('Event published!')).toBeVisible();
 
     // Verify event appears in public discovery via SPA link (preserves in-memory JWT)
-    await orgPage.getByRole('link', { name: 'Programme' }).click();
+    await orgPage
+      .getByRole('navigation', { name: 'Primary navigation' })
+      .getByRole('link', { name: 'Programme' })
+      .click();
     await orgPage.getByPlaceholder(/Search/i).fill(EVENT_TITLE);
     await expect(orgPage.getByRole('heading', { name: EVENT_TITLE })).toBeVisible();
   });
@@ -215,7 +218,10 @@ test.describe.serial('StageCraft M6.4C — End-to-End Scenarios', () => {
     const bookingA2Id = /\/bookings\/([^/]+)\/checkout/.exec(href ?? '')?.[1];
     expect(bookingA2Id).toBeTruthy();
 
-    await custAPage.getByRole('link', { name: 'My Bookings' }).click();
+    await custAPage
+      .getByRole('navigation', { name: 'Primary navigation' })
+      .getByRole('link', { name: 'My Bookings' })
+      .click();
     await custAPage
       .getByRole('listitem')
       .filter({ hasText: bookingA2Id! })
@@ -230,7 +236,7 @@ test.describe.serial('StageCraft M6.4C — End-to-End Scenarios', () => {
   });
 
   test('D: organizer monitor shows booking activity and updates live on new customer hold', async () => {
-    await orgPage.getByRole('link', { name: 'Organizer' }).click();
+    await orgPage.getByRole('link', { name: 'Organizer', exact: true }).click();
     await orgPage.getByRole('link', { name: 'Events', exact: true }).click();
     await orgPage
       .getByRole('row', { name: new RegExp(EVENT_TITLE) })

@@ -15,6 +15,7 @@ import {
 } from './organizerApi';
 import {
   buildVenueSeatPreview,
+  computeRevenueAxisMax,
   createShowtimeMonitorRequestTracker,
   formatPercent,
   isOrganizerRole,
@@ -332,5 +333,16 @@ describe('M6.2 — Organizer Frontend', () => {
     expect(shouldPollShowtimeMonitor(true, 'connecting')).toBe(false);
     expect(shouldPollShowtimeMonitor(false, 'reconnecting')).toBe(false);
     expect(shouldPollShowtimeMonitor(false, 'connected')).toBe(false);
+  });
+
+  it('computes clean INR axis ceilings for single-day and multi-day revenue charts', () => {
+    // Zero revenue returns sensible ₹1,000 scale
+    expect(computeRevenueAxisMax(0, false)).toBe(100_000);
+    // Single-day ₹3,600 gets generous headroom (next clean bracket above ₹5,400 -> ₹10,000)
+    expect(computeRevenueAxisMax(360_000, true)).toBe(1_000_000);
+    // Multi-day ₹3,600 gets tighter headroom (next clean bracket above ₹4,140 -> ₹5,000)
+    expect(computeRevenueAxisMax(360_000, false)).toBe(500_000);
+    // Multi-day ₹1,800 -> ₹2,500
+    expect(computeRevenueAxisMax(180_000, false)).toBe(250_000);
   });
 });

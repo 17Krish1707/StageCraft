@@ -180,11 +180,11 @@ export function SeatMapCanvas({
       </div>
 
       {/* Scrollable Architectural SVG Viewport */}
-      <div className="overflow-auto p-4 sm:p-6 bg-[#FCFBF9]">
+      <div className="overflow-x-auto p-3 sm:p-6 bg-[#FCFBF9]">
         <div
           style={{
             width: `${zoom * 100}%`,
-            minWidth: '580px',
+            minWidth: zoom > 1 ? '580px' : '100%',
             transition: 'width 180ms ease-out',
           }}
           className="mx-auto"
@@ -193,7 +193,7 @@ export function SeatMapCanvas({
             viewBox={`0 0 ${seatMap.viewBoxWidth} ${seatMap.viewBoxHeight}`}
             role="group"
             aria-label="Interactive architectural seating map. Use arrow keys to move between seats and Enter or Space to select available seats."
-            className="w-full h-auto select-none"
+            className="w-full h-auto select-none block"
           >
             <defs>
               {/* Diagonal Hatch Pattern for HELD_BY_OTHERS */}

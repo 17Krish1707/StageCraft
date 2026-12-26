@@ -15,6 +15,27 @@ export function formatPercent(value: number): string {
   return `${Number.isInteger(value) ? value : value.toFixed(1)}%`;
 }
 
+/**
+ * Computes a clean INR minor-unit axis ceiling for revenue bar charts so
+ * single-day values have balanced headroom instead of spanning 100% width.
+ */
+export function computeRevenueAxisMax(maxMinor: number, isSingleDay: boolean): number {
+  const safeMax = Math.max(0, maxMinor);
+  if (safeMax === 0) {
+    return 100_000; // ₹1,000 default empty scale
+  }
+  const targetRupees = (safeMax / 100) * (isSingleDay ? 1.5 : 1.15);
+  const magnitude = 10 ** Math.floor(Math.log10(Math.max(1, targetRupees)));
+  const normalized = targetRupees / magnitude;
+  let niceFactor: number;
+  if (normalized <= 1) niceFactor = 1;
+  else if (normalized <= 2) niceFactor = 2;
+  else if (normalized <= 2.5) niceFactor = 2.5;
+  else if (normalized <= 5) niceFactor = 5;
+  else niceFactor = 10;
+  return Math.max(100, Math.round(niceFactor * magnitude * 100));
+}
+
 export function parseRowLabels(raw: string): string[] {
   return raw
     .split(',')

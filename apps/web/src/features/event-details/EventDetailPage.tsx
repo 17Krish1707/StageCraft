@@ -141,7 +141,11 @@ export function EventDetailPage() {
           <div className="lg:col-span-7 space-y-8">
             <div className="border border-[var(--sc-border-hairline)] bg-[var(--sc-bg-paper)] overflow-hidden">
               <div className="aspect-[16/10] w-full overflow-hidden">
-                <EditorialImage alt={event.title} className="w-full h-full" />
+                <EditorialImage
+                  alt={event.title}
+                  category={event.category}
+                  className="w-full h-full"
+                />
               </div>
             </div>
 

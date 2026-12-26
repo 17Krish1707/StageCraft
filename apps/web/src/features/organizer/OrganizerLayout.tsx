@@ -48,7 +48,7 @@ export function OrganizerLayout({
 
           <nav
             aria-label="Organizer console navigation"
-            className="flex items-center gap-1 sm:gap-2 overflow-x-auto -mb-px"
+            className="grid grid-cols-4 sm:flex sm:items-center sm:gap-2 -mb-px"
           >
             {NAV_ITEMS.map(({ to, label, icon: Icon, end }) => (
               <NavLink
@@ -56,14 +56,14 @@ export function OrganizerLayout({
                 to={to}
                 end={end}
                 className={({ isActive }) =>
-                  `inline-flex items-center gap-2 px-3.5 py-3 text-xs font-mono uppercase tracking-[0.12em] whitespace-nowrap border-b-2 transition-colors ${
+                  `inline-flex flex-col sm:flex-row items-center justify-center sm:justify-start gap-1 sm:gap-2 px-1.5 sm:px-3.5 py-2.5 sm:py-3 text-[11px] sm:text-xs font-mono uppercase tracking-[0.06em] sm:tracking-[0.12em] whitespace-nowrap border-b-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sc-accent)] focus-visible:ring-inset ${
                     isActive
                       ? 'border-[var(--sc-accent)] text-[var(--sc-ink-primary)] font-semibold'
                       : 'border-transparent text-[var(--sc-ink-secondary)] hover:text-[var(--sc-ink-primary)]'
                   }`
                 }
               >
-                <Icon className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <Icon className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" strokeWidth={1.75} />
                 <span>{label}</span>
               </NavLink>
             ))}

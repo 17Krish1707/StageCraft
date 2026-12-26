@@ -10,7 +10,7 @@ import type {
 } from '../../types/organizer';
 import { fetchOrganizerAnalyticsApi, fetchOrganizerEventsApi } from './organizerApi';
 import { OrganizerLayout } from './OrganizerLayout';
-import { formatPercent } from './organizerUtils';
+import { formatPercent, computeRevenueAxisMax } from './organizerUtils';
 
 export function OrganizerAnalyticsPage() {
   const [events, setEvents] = useState<OrganizerEventListItemDto[]>([]);
@@ -64,9 +64,12 @@ export function OrganizerAnalyticsPage() {
     return () => controller.abort();
   }, [selectedEventId, reloadKey]);
 
-  const maxDailyRevenue = analytics
-    ? Math.max(1, ...analytics.dailySeries.map((p) => p.confirmedRevenueMinor))
-    : 1;
+  const rawMaxDailyRevenue = analytics
+    ? Math.max(0, ...analytics.dailySeries.map((p) => p.confirmedRevenueMinor))
+    : 0;
+  const isSingleDaySeries = (analytics?.dailySeries.length ?? 0) === 1;
+  const revenueAxisMaxMinor = computeRevenueAxisMax(rawMaxDailyRevenue, isSingleDaySeries);
+  const revenueAxisMidMinor = Math.round(revenueAxisMaxMinor / 2);
 
   return (
     <OrganizerLayout
@@ -235,28 +238,28 @@ export function OrganizerAnalyticsPage() {
               <h2 className="font-editorial text-2xl text-[var(--sc-ink-primary)]">
                 Payment Transactions
               </h2>
-              <div className="grid grid-cols-3 gap-4 pt-1">
-                <div className="border border-[var(--sc-border-hairline)] bg-[var(--sc-bg-canvas)] p-4 space-y-1">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 pt-1">
+                <div className="border border-[var(--sc-border-hairline)] bg-[var(--sc-bg-canvas)] px-4 py-3 sm:p-4 flex items-center justify-between sm:block sm:space-y-1">
                   <p className="text-[10px] font-mono uppercase tracking-[0.14em] text-[var(--sc-ink-muted)]">
                     Captured
                   </p>
-                  <p className="font-mono text-2xl font-semibold tabular-nums">
+                  <p className="font-mono text-xl sm:text-2xl font-semibold tabular-nums">
                     {analytics.paymentTransactions.capturedCount}
                   </p>
                 </div>
-                <div className="border border-[var(--sc-border-hairline)] bg-[var(--sc-bg-canvas)] p-4 space-y-1">
+                <div className="border border-[var(--sc-border-hairline)] bg-[var(--sc-bg-canvas)] px-4 py-3 sm:p-4 flex items-center justify-between sm:block sm:space-y-1">
                   <p className="text-[10px] font-mono uppercase tracking-[0.14em] text-[var(--sc-ink-muted)]">
                     Authorized
                   </p>
-                  <p className="font-mono text-2xl font-semibold tabular-nums">
+                  <p className="font-mono text-xl sm:text-2xl font-semibold tabular-nums">
                     {analytics.paymentTransactions.authorizedCount}
                   </p>
                 </div>
-                <div className="border border-[var(--sc-border-hairline)] bg-[var(--sc-bg-canvas)] p-4 space-y-1">
+                <div className="border border-[var(--sc-border-hairline)] bg-[var(--sc-bg-canvas)] px-4 py-3 sm:p-4 flex items-center justify-between sm:block sm:space-y-1">
                   <p className="text-[10px] font-mono uppercase tracking-[0.14em] text-[var(--sc-ink-muted)]">
                     Failed
                   </p>
-                  <p className="font-mono text-2xl font-semibold tabular-nums">
+                  <p className="font-mono text-xl sm:text-2xl font-semibold tabular-nums">
                     {analytics.paymentTransactions.failedCount}
                   </p>
                 </div>
@@ -266,9 +269,18 @@ export function OrganizerAnalyticsPage() {
 
           {/* Daily Confirmed Series */}
           <section className="border border-[var(--sc-border-hairline)] bg-[var(--sc-bg-paper)] p-6 space-y-5">
-            <h2 className="font-editorial text-2xl text-[var(--sc-ink-primary)]">
-              Daily Confirmed Revenue
-            </h2>
+            <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">
+              <h2 className="font-editorial text-2xl text-[var(--sc-ink-primary)]">
+                Daily Confirmed Revenue
+              </h2>
+              {analytics.dailySeries.length > 0 && (
+                <span className="text-[11px] font-mono text-[var(--sc-ink-muted)]">
+                  {analytics.dailySeries.length === 1
+                    ? '1 active revenue day'
+                    : `${analytics.dailySeries.length} active revenue days`}
+                </span>
+              )}
+            </div>
             {analytics.dailySeries.length === 0 ? (
               <div className="py-6 text-center space-y-2">
                 <BarChart3 className="w-7 h-7 text-[var(--sc-ink-muted)] mx-auto" strokeWidth={1.5} />
@@ -278,27 +290,79 @@ export function OrganizerAnalyticsPage() {
               </div>
             ) : (
               <div className="space-y-3">
-                {analytics.dailySeries.map((point) => (
-                  <div
-                    key={point.date}
-                    className="grid grid-cols-12 items-center gap-3 text-xs font-mono"
-                  >
-                    <span className="col-span-3 sm:col-span-2 text-[var(--sc-ink-secondary)]">
-                      {point.date}
-                    </span>
-                    <div className="col-span-6 sm:col-span-7 h-3 bg-[var(--sc-bg-subtle)]">
-                      <div
-                        className="h-full bg-[var(--sc-bg-ink)]"
-                        style={{
-                          width: `${Math.min(100, Math.round((point.confirmedRevenueMinor / maxDailyRevenue) * 100))}%`,
-                        }}
-                      />
-                    </div>
-                    <span className="col-span-3 text-right tabular-nums text-[var(--sc-ink-primary)]">
-                      {formatINR(point.confirmedRevenueMinor)} ({point.confirmedBookings})
-                    </span>
+                {/* Scale Header */}
+                <div className="hidden sm:grid grid-cols-12 items-center gap-3 text-[10px] font-mono text-[var(--sc-ink-muted)]">
+                  <span className="col-span-2 uppercase tracking-[0.12em]">Date</span>
+                  <div className="col-span-7 flex items-center justify-between tabular-nums">
+                    <span>₹0</span>
+                    <span>{formatINR(revenueAxisMidMinor)}</span>
+                    <span>{formatINR(revenueAxisMaxMinor)}</span>
                   </div>
-                ))}
+                  <span className="col-span-3 text-right uppercase tracking-[0.12em]">
+                    Revenue
+                  </span>
+                </div>
+
+                <div className="space-y-3 sm:border-t sm:border-[var(--sc-border-hairline)] sm:pt-3">
+                  {analytics.dailySeries.map((point) => {
+                    const widthPct =
+                      point.confirmedRevenueMinor === 0
+                        ? 0
+                        : Math.max(
+                            2,
+                            Math.min(
+                              100,
+                              Math.round(
+                                (point.confirmedRevenueMinor / revenueAxisMaxMinor) * 100,
+                              ),
+                            ),
+                          );
+                    return (
+                      <div
+                        key={point.date}
+                        className="flex flex-col sm:grid sm:grid-cols-12 sm:items-center gap-1.5 sm:gap-3 text-xs font-mono"
+                      >
+                        <div className="flex items-center justify-between sm:contents">
+                          <span className="sm:col-span-2 text-[var(--sc-ink-secondary)] tabular-nums whitespace-nowrap">
+                            {point.date}
+                          </span>
+                          <span className="sm:hidden tabular-nums text-[var(--sc-ink-primary)] whitespace-nowrap">
+                            {formatINR(point.confirmedRevenueMinor)}{' '}
+                            <span className="text-[var(--sc-ink-muted)]">
+                              ({point.confirmedBookings}{' '}
+                              {point.confirmedBookings === 1 ? 'booking' : 'bookings'})
+                            </span>
+                          </span>
+                        </div>
+                        <div className="sm:col-span-7 relative h-3.5 bg-[var(--sc-bg-subtle)]">
+                          <span
+                            aria-hidden="true"
+                            className="absolute inset-y-0 left-1/4 border-l border-[var(--sc-border-hairline)]"
+                          />
+                          <span
+                            aria-hidden="true"
+                            className="absolute inset-y-0 left-1/2 border-l border-[var(--sc-border-hairline)]"
+                          />
+                          <span
+                            aria-hidden="true"
+                            className="absolute inset-y-0 left-3/4 border-l border-[var(--sc-border-hairline)]"
+                          />
+                          <div
+                            className="relative h-full bg-[var(--sc-bg-ink)] transition-[width] duration-300"
+                            style={{ width: `${widthPct}%` }}
+                          />
+                        </div>
+                        <span className="hidden sm:inline sm:col-span-3 text-right tabular-nums text-[var(--sc-ink-primary)] whitespace-nowrap">
+                          {formatINR(point.confirmedRevenueMinor)}{' '}
+                          <span className="text-[var(--sc-ink-muted)]">
+                            ({point.confirmedBookings}{' '}
+                            {point.confirmedBookings === 1 ? 'booking' : 'bookings'})
+                          </span>
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </section>

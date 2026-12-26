@@ -156,7 +156,10 @@ export function OrganizerOverviewPage() {
                 {formatINR(analytics?.totals.confirmedRevenueMinor ?? 0)}
               </p>
               <p className="text-[11px] font-mono text-[var(--sc-ink-muted)] tabular-nums">
-                {analytics?.totals.confirmedBookings ?? 0} confirmed bookings
+                {analytics?.totals.confirmedBookings ?? 0}{' '}
+                {(analytics?.totals.confirmedBookings ?? 0) === 1
+                  ? 'confirmed booking'
+                  : 'confirmed bookings'}
               </p>
             </div>
           </div>
