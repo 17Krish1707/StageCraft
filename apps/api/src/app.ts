@@ -37,7 +37,7 @@ export interface CreateAppOptions {
 
 const DEFAULT_WEB_DIST_DIR = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
-  '../../../web/dist',
+  '../../web/dist',
 );
 
 export function createApp(options: CreateAppOptions = {}) {

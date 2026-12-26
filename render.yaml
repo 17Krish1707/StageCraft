@@ -14,7 +14,7 @@ services:
     branch: main
     healthCheckPath: /api/health/ready
     buildCommand: >-
-      npm ci &&
+      npm ci --include=dev &&
       DATABASE_URL="postgresql://placeholder:placeholder@localhost:5432/placeholder"
       npm run prisma:generate --workspace=@stagecraft/api &&
       npm run build
