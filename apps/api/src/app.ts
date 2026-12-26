@@ -24,10 +24,19 @@ export interface CreateAppOptions {
   seatEventPublisher?: SeatEventPublisher;
   rateLimitStore?: RateLimitStore;
   rateLimitPolicies?: Partial<RateLimitPolicies>;
+  trustProxyHops?: number;
 }
 
 export function createApp(options: CreateAppOptions = {}) {
   const app = express();
+  const trustProxyHops = options.trustProxyHops ?? env.TRUST_PROXY_HOPS;
+  if (!Number.isSafeInteger(trustProxyHops) || trustProxyHops < 0) {
+    throw new Error(`Invalid trustProxyHops configuration: ${String(trustProxyHops)}`);
+  }
+  // Never use a blanket `trust proxy = true`. Setting `false` for 0 hops ignores
+  // forwarded headers; setting a positive integer trusts strictly that many hops.
+  app.set('trust proxy', trustProxyHops === 0 ? false : trustProxyHops);
+
   const defaultPolicies = getDefaultRateLimitPolicies();
   const rateLimitStore = options.rateLimitStore ?? createRateLimitStore();
 

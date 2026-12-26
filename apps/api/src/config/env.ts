@@ -6,9 +6,36 @@ import { z } from 'zod';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, '../../../../.env') });
 
+export const trustProxyHopsSchema = z
+  .string()
+  .optional()
+  .transform((val, ctx) => {
+    if (val === undefined) {
+      return 0;
+    }
+    const trimmed = val.trim();
+    if (!/^\d+$/.test(trimmed)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'TRUST_PROXY_HOPS must be a non-negative integer.',
+      });
+      return z.NEVER;
+    }
+    const parsed = Number.parseInt(trimmed, 10);
+    if (!Number.isSafeInteger(parsed) || parsed < 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'TRUST_PROXY_HOPS must be a non-negative integer.',
+      });
+      return z.NEVER;
+    }
+    return parsed;
+  });
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   API_PORT: z.coerce.number().int().positive().default(4000),
+  TRUST_PROXY_HOPS: trustProxyHopsSchema,
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
   CORS_ORIGIN: z.string().default('http://localhost:5173'),
   JWT_ACCESS_SECRET: z
