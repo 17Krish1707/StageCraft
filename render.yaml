@@ -1,0 +1,52 @@
+# Render Blueprint for StageCraft Free Portfolio Deployment (Single Same-Origin Service)
+# Uses: Render Free Web Service (API + built React SPA + embedded workers)
+#       + Neon Free PostgreSQL + Upstash Free Redis (TLS rediss://)
+#
+# Cost: $0/month (subject to provider free-tier limits; Render sleeps after 15m idle).
+# For commercial production, use docker-compose.prod.yml + deploy/Caddyfile instead.
+
+services:
+  - type: web
+    name: stagecraft-portfolio
+    runtime: node
+    plan: free
+    region: singapore
+    branch: main
+    healthCheckPath: /api/health/ready
+    buildCommand: >-
+      npm ci &&
+      DATABASE_URL="postgresql://placeholder:placeholder@localhost:5432/placeholder"
+      npm run prisma:generate --workspace=@stagecraft/api &&
+      npm run build
+    # Single-instance only: safe for free-tier single web service.
+    startCommand: >-
+      sh -c 'cd apps/api && npx prisma migrate deploy && cd ../.. && node apps/api/dist/server.js'
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY_HOPS
+        value: "1"
+      - key: SERVE_STATIC_WEB
+        value: "true"
+      - key: ENABLE_EMBEDDED_WORKERS
+        value: "true"
+      - key: JWT_ACCESS_EXPIRES_IN
+        value: 15m
+      - key: REFRESH_TOKEN_TTL_DAYS
+        value: "7"
+      # Set these secrets / URLs manually in the Render Dashboard (never commit real values):
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      # Razorpay TEST MODE credentials only (do not use live keys for portfolio demo):
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false

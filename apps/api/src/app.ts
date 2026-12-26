@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express from 'express';
@@ -28,7 +31,14 @@ export interface CreateAppOptions {
   getReadiness?: () => ReadinessStatus;
   checkDatabase?: () => Promise<boolean>;
   nodeEnv?: 'development' | 'test' | 'production';
+  serveStaticWeb?: boolean;
+  staticWebDir?: string;
 }
+
+const DEFAULT_WEB_DIST_DIR = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../../web/dist',
+);
 
 export function createApp(options: CreateAppOptions = {}) {
   const app = express();
@@ -104,6 +114,31 @@ export function createApp(options: CreateAppOptions = {}) {
   );
   app.use('/api/organizer', organizerRouter);
   app.use('/api/admin', adminRouter);
+
+  const serveStaticWeb = options.serveStaticWeb ?? env.SERVE_STATIC_WEB;
+  if (serveStaticWeb) {
+    const webDistDir = options.staticWebDir ?? DEFAULT_WEB_DIST_DIR;
+    const indexHtmlPath = path.join(webDistDir, 'index.html');
+    if (fs.existsSync(indexHtmlPath)) {
+      app.use(express.static(webDistDir, { index: false }));
+      app.get('*', (req, res, next) => {
+        if (
+          req.path === '/api' ||
+          req.path.startsWith('/api/') ||
+          req.path === '/socket.io' ||
+          req.path.startsWith('/socket.io/')
+        ) {
+          next();
+          return;
+        }
+        res.sendFile(indexHtmlPath);
+      });
+    } else {
+      console.warn(
+        `[web] SERVE_STATIC_WEB=true but ${indexHtmlPath} was not found; skipping static SPA serving.`,
+      );
+    }
+  }
 
   app.use(notFoundHandler);
   app.use(errorHandler);

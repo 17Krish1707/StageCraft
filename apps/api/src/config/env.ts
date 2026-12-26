@@ -32,11 +32,28 @@ export const trustProxyHopsSchema = z
     return parsed;
   });
 
+export const booleanFlagSchema = z
+  .string()
+  .optional()
+  .transform((val, ctx) => {
+    if (val === undefined) return false;
+    const normalized = val.trim().toLowerCase();
+    if (normalized === 'true') return true;
+    if (normalized === 'false') return false;
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'Boolean environment flag must be "true" or "false".',
+    });
+    return z.NEVER;
+  });
+
 export const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
     API_PORT: z.coerce.number().int().positive().default(4000),
     TRUST_PROXY_HOPS: trustProxyHopsSchema,
+    SERVE_STATIC_WEB: booleanFlagSchema,
+    ENABLE_EMBEDDED_WORKERS: booleanFlagSchema,
     DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
     CORS_ORIGIN: z.string().default('http://localhost:5173'),
     JWT_ACCESS_SECRET: z

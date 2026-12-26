@@ -2,6 +2,14 @@ import http from 'node:http';
 import { createApp } from './app.js';
 import { env } from './config/env.js';
 import { disconnectPrisma } from './config/prisma.js';
+import {
+  startHoldExpiryWorker,
+  type HoldExpiryWorkerHandle,
+} from './modules/bookings/hold-expiry-worker.service.js';
+import {
+  startRefundRecoveryWorker,
+  type RefundWorkerHandle,
+} from './modules/payments/refund-worker.service.js';
 import { createRealtimeServer } from './modules/realtime/realtime.server.js';
 import {
   createSocketIOSeatEventPublisher,
@@ -32,6 +40,9 @@ const server = http.createServer(app);
 const realtime = createRealtimeServer(server);
 publisherRef.current = createSocketIOSeatEventPublisher(realtime.io);
 
+let holdExpiryWorker: HoldExpiryWorkerHandle | null = null;
+let refundWorker: RefundWorkerHandle | null = null;
+
 async function start(): Promise<void> {
   await Promise.all([realtime.connectRedis(), rateLimitStore.connect()]);
 
@@ -46,9 +57,57 @@ async function start(): Promise<void> {
     process.exit(1);
   }
 
-  server.listen(env.API_PORT, () => {
+  // Opt-in single-service mode (e.g. Render Free portfolio deployment) runs both
+  // PostgreSQL-locked workers alongside the API, reusing the existing Socket.IO publisher.
+  if (env.ENABLE_EMBEDDED_WORKERS) {
+    holdExpiryWorker = startHoldExpiryWorker({
+      pollIntervalMs: 15_000,
+      batchSize: 50,
+      seatEventPublisher: publisherRef.current,
+      onBatch(summary) {
+        if (summary.scanned > 0) {
+          console.log('[embedded:hold-expiry-worker] batch completed:', summary);
+        }
+      },
+      onBookingError({ bookingId, message }) {
+        console.error(
+          `[embedded:hold-expiry-worker] booking failed (bookingId=${bookingId}): ${message}`,
+        );
+      },
+      onError(error) {
+        console.error(
+          '[embedded:hold-expiry-worker] batch error:',
+          error instanceof Error ? error.message : error,
+        );
+      },
+    });
+    refundWorker = startRefundRecoveryWorker({
+      pollIntervalMs: 30_000,
+      batchSize: 10,
+      onBatch(summary) {
+        if (summary.scanned > 0) {
+          console.log('[embedded:refund-worker] batch completed:', summary);
+        }
+      },
+      onError(error) {
+        console.error(
+          '[embedded:refund-worker] batch error:',
+          error instanceof Error ? error.message : error,
+        );
+      },
+    });
+    console.log('[startup] Embedded hold-expiry and refund-recovery workers started.');
+  }
+
+  // Honor Render's dynamically injected PORT when present, falling back to API_PORT.
+  const listenPort =
+    process.env.PORT && /^\d+$/.test(process.env.PORT.trim())
+      ? Number.parseInt(process.env.PORT.trim(), 10)
+      : env.API_PORT;
+
+  server.listen(listenPort, '0.0.0.0', () => {
     console.log(
-      `@stagecraft/api listening on http://localhost:${env.API_PORT} (realtimeAdapter=${realtime.getAdapterMode()}, rateLimitStore=${rateLimitStore.getMode()})`,
+      `@stagecraft/api listening on http://0.0.0.0:${listenPort} (realtimeAdapter=${realtime.getAdapterMode()}, rateLimitStore=${rateLimitStore.getMode()}, serveStaticWeb=${env.SERVE_STATIC_WEB}, embeddedWorkers=${env.ENABLE_EMBEDDED_WORKERS})`,
     );
   });
 }
@@ -59,6 +118,14 @@ async function shutdown(signal: string): Promise<void> {
   if (isShuttingDown) return;
   isShuttingDown = true;
   console.log(`\nReceived ${signal}. Shutting down gracefully...`);
+
+  if (holdExpiryWorker || refundWorker) {
+    await Promise.allSettled([
+      holdExpiryWorker?.stop(),
+      refundWorker?.stop(),
+    ]);
+    console.log('Embedded workers stopped.');
+  }
 
   try {
     await realtime.close();
