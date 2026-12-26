@@ -1,0 +1,30 @@
+# Dependencies & build outputs
+node_modules
+apps/*/node_modules
+dist
+apps/*/dist
+coverage
+
+# Git & editor files
+.git
+.gitignore
+.vscode
+.idea
+
+# Local environment & secrets (never bake into images)
+.env
+.env.*
+!.env.example
+
+# Generated test artifacts & reports
+test-results
+playwright-report
+blob-report
+playwright/.cache
+load-tests
+*.log
+*.patch
+
+# Non-runtime docs
+README.md
+**/*.md
