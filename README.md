@@ -15,7 +15,7 @@ Built as a modular monolith with React, TypeScript, Express, PostgreSQL, Prisma,
 </p>
 
 <p align="center">
-  <a href="https://github.com/17Krish1707/StageCraft/releases/latest/download/stagecraft-launch.mp4"><strong>Watch the 24-second launch video</strong></a>
+  <a href="https://github.com/17Krish1707/StageCraft/releases/latest/download/stagecraft-launch.mp4"><strong>Watch the 32-second launch video</strong></a>
   &nbsp;&middot;&nbsp;
   <a href="docs/performance/stagecraft-benchmark-report.md"><strong>Read the benchmark report</strong></a>
 </p>
@@ -255,7 +255,7 @@ The following items are planned future work and are **not** yet implemented in t
 
 ## Demo Video
 
-The 24-second StageCraft launch video will be attached to the GitHub Release after final review:
+The 32-second StageCraft launch video will be attached to the GitHub Release after final review:
 
 - **Planned release asset URL:** https://github.com/17Krish1707/StageCraft/releases/latest/download/stagecraft-launch.mp4
 - **Poster thumbnail:** [docs/assets/stagecraft-poster.webp](docs/assets/stagecraft-poster.webp)
